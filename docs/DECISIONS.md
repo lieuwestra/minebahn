@@ -24,7 +24,8 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D16 | Where roads join a village | At a street end facing the other village; roads that share one fork outside | Accepted |
 | D17 | Isolated villages and groups | Longer links across empty land, guided by failed village candidates | Accepted |
 | D18 | Frozen water | The road stops at the ice and resumes on the other side | Accepted |
-| D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Proposed |
+| D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Proposed; changed by D20 |
+| D20 | Village exits, humps and decks | Straight out of the street; no needless ups and downs; decks only where nearly level | Accepted; numbers to be judged in the game |
 
 ## D1: Target version
 
@@ -220,7 +221,20 @@ A crossing counts as frozen when at least 90% of it has ice. Otherwise D11 appli
 - Bumps of one block over a few blocks are ignored, and flat stretches use whole blocks, so slabs stay rare.
 - Land beside the road slopes up or down one block per block, over at most 6 blocks.
 - Hills are dug away to the sky up to 12 blocks deep. Under anything higher only the headroom is cleared.
-- Holes up to 6 blocks deep are filled. Over deeper ones, such as ravines and cave openings, the road becomes a plank deck. This is not a bridge over water, so it does not go against D11.
+- Holes up to 6 blocks deep are filled. Over deeper ones, such as ravines and cave openings, the road becomes a plank deck. This is not a bridge over water, so it does not go against D11. *D20 limits this to nearly level road.*
+
+## D20: Village exits, humps and decks
+
+After walking the milestone 4 roads in the game on 2026-12-29, the owner asked for four things. The numbers are the way this was built and can still change.
+
+| Wish | How it works |
+|---|---|
+| Roads should not leave a village street at an angle, unless going straight on means a steep hill | The road continues the street for up to 24 blocks and then curves. Land more than 8 blocks higher or lower within that distance counts as a hill, and the road may turn at once. The route search picks the street end, and prefers one that can be continued |
+| No small peaks, and no steep climb followed by a steep descent, if a short detour avoids it | Every block up or down costs as much as 4 blocks of extra road. A last search on an 8-block grid finds detours around small peaks. Narrow peaks that remain are cut, by at most 4 blocks |
+| Plank decks only on level or gently sloping road | A deck rises at most 1 block in 4 and has no stairs. Steep road high above the land stands on stone |
+| Long steep climbs are fine | A steady climb costs the same along every route, so nothing pushes roads away from it |
+
+The results are in [ROADS.md](ROADS.md#after-the-first-visit).
 
 ## Alternatives to building this
 

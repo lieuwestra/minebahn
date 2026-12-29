@@ -23,6 +23,9 @@ public final class Heights {
     /** On stretches shorter than this the height stays the same, as one block could skip over the stretch. */
     private static final double SHORT = 0.75;
 
+    /** The slope for a deck is measured this many blocks to both sides. */
+    private static final int DECK = 6;
+
     private final short[] half;
     /** For every piece of road, where its heights begin. */
     private final int[] start;
@@ -109,6 +112,18 @@ public final class Heights {
     public int at(int to, double t) {
         int steps = start[to] - start[to - 1];
         return half[start[to - 1] + Math.clamp((int) Math.floor(t * steps), 0, steps - 1)];
+    }
+
+    /** Whether the road is gentle enough around this place for a plank deck: no stairs, and at most 1 block up in 4. */
+    public boolean gentle(int to, double t) {
+        int steps = start[to] - start[to - 1], at = start[to - 1] + Math.clamp((int) Math.floor(t * steps), 0, steps - 1);
+        int from = Math.max(0, at - DECK), end = Math.min(half.length - 1, at + DECK);
+        for (int i = from + 1; i <= end; i++) {
+            if (Math.abs(half[i] - half[i - 1]) > 1) {
+                return false;
+            }
+        }
+        return Math.abs(half[end] - half[from]) <= DECK;
     }
 
     /** All heights in order, in half blocks. */

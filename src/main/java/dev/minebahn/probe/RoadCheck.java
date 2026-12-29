@@ -61,6 +61,7 @@ final class RoadCheck {
         List<List<Middle>> sections = sections();
         villages();
         land(sections);
+        high(sections);
         walk(sections);
     }
 
@@ -213,6 +214,28 @@ final class RoadCheck {
         out.say("roads: %d columns changed %s", changed, blocks);
         out.say("roads: different in reverse order %d (and %d beside the road under a tree, %d in snow), in a village piece %d, in jungle or swamp %d, water columns filled %d, pond sides opened %d, trees left hanging %d, trunks on nothing %d (without roads %d)",
             differs, treeDiffers, snowDiffers, inHouse, inExcluded, drained, exposed, hanging, floating, floatingBefore);
+    }
+
+    /** What carries the road high above the land: planks where it is almost level, stone where it is steep (decision D20). */
+    private void high(List<List<Middle>> sections) {
+        int planks = 0, steepPlanks = 0, stone = 0, gentleStone = 0;
+        for (List<Middle> s : sections) {
+            for (int i = 0; i < s.size(); i++) {
+                Middle m = s.get(i);
+                int x = m.spot.x, z = m.spot.z, y = Math.floorDiv(m.height, 2);
+                if (inVillage(x, z) || plain.land(x, z) >= y - 6) continue;
+                int rise = Math.abs(s.get(Math.min(s.size() - 1, i + 6)).height - s.get(Math.max(0, i - 6)).height);
+                Material top = road.type(x, y, z);
+                if (org.bukkit.Tag.PLANKS.isTagged(top) || org.bukkit.Tag.WOODEN_STAIRS.isTagged(top)) {
+                    planks++;
+                    if (rise > 8 || org.bukkit.Tag.WOODEN_STAIRS.isTagged(top)) steepPlanks++;
+                } else {
+                    stone++;
+                    if (rise < 4) gentleStone++;
+                }
+            }
+        }
+        out.say("roads: more than 6 above the land: %d on planks (%d of them steep), %d on stone (%d of them almost level)", planks, steepPlanks, stone, gentleStone);
     }
 
     // ---- can a player walk the road without jumping? ---------------------------------------------------

@@ -40,6 +40,14 @@ public final class NetworkPlanner {
     private static final int VILLAGE_RADIUS = 180;
     /** Open land wanted in front of a street end; shorter distances are tried when the first finds nothing. */
     private static final int[] CLEAR_VIEW = {40, 20, 10};
+    /** How far a road continues a street in a straight line, for each of the distances above. */
+    private static final int[] STRAIGHT = {24, 12, 8};
+    /** Land this much higher or lower in front of a street is a hill, which the road turns away from at once. */
+    private static final int HILL = 8;
+    /** Cost of leaving a street at a right angle, in blocks of road. Turning back costs twice as much. */
+    private static final double TURN = 60;
+    /** Cost of a street end that cannot be continued in a straight line at all. */
+    private static final double CROOKED = 40;
     /** How far from its village a road may still run along the road it forks from. */
     private static final double FORK_RANGE = 200;
 
@@ -153,8 +161,29 @@ public final class NetworkPlanner {
         return roads.get(link);
     }
 
-    /** Where a road starts: exact points to begin with, followed by the grid point where the search takes over. */
-    private record Start(List<double[]> lead, Node grid) {}
+    /**
+     * Where a road starts: exact points to begin with, followed by the grid point where the search takes over.
+     *
+     * @param straight how many blocks at the start must stay a straight line
+     * @param dirX     direction of the street, or 0 0 where the road may leave in any direction
+     * @param extra    cost of starting here and not somewhere else
+     */
+    private record Start(List<double[]> lead, Node grid, int straight, int dirX, int dirZ, double extra) {
+
+        Start(double[] from, Node grid) {
+            this(List.of(from), grid, 0, 0, 0, 0);
+        }
+
+        /** Extra cost of continuing towards a point. */
+        double turn(Node next) {
+            double dx = next.x() - grid.x(), dz = next.z() - grid.z();
+            return extra + (dirX == 0 && dirZ == 0 ? 0 : TURN * (1 - (dx * dirX + dz * dirZ) / Math.sqrt(dx * dx + dz * dz)));
+        }
+    }
+
+    private static RouteSearch.Bend bend(Map<Node, Start> from, Map<Node, Start> to) {
+        return (a, b) -> (from.containsKey(a) ? from.get(a).turn(b) : 0) + (to.containsKey(b) ? to.get(b).turn(a) : 0);
+    }
 
     private Optional<Road> planRoad(Link link) {
         Land land = lands.get(link);
@@ -163,9 +192,9 @@ public final class NetworkPlanner {
         Area open = (x, z) -> free(houses, HOUSE_MARGIN, x, z) && clearOfStructures(x, z);
         Area area = (x, z) -> land.owns(x, z) && open.contains(x, z);
 
-        Optional<Start> a = streetStart(link, link.a(), area), b = streetStart(link, link.b(), area);
-        Road forkA = a.isPresent() ? null : forkFrom(link, link.a());
-        Road forkB = b.isPresent() ? null : forkFrom(link, link.b());
+        List<Start> a = streetStarts(link, link.a(), area), b = streetStarts(link, link.b(), area);
+        Road forkA = a.isEmpty() ? forkFrom(link, link.a()) : null;
+        Road forkB = b.isEmpty() ? forkFrom(link, link.b()) : null;
         Map<Node, Start> startsA = starts(link, link.a(), a, forkA, area), startsB = starts(link, link.b(), b, forkB, area);
         if (startsA.isEmpty() || startsB.isEmpty()) {
             note("failed: no place to start");
@@ -182,32 +211,33 @@ public final class NetworkPlanner {
             note(path == null ? "waypoints: no route, planned directly" : "waypoints: used");
         }
         if (path == null) {
-            path = RouteSearch.find(grounds::get, startsA.keySet(), startsB::containsKey, link.b(),
-                (x, z) -> inReach(link, x, z) && land.owns(x, z), (x, z) -> inReach(link, x, z) && whole.contains(x, z));
+            path = RouteSearch.find(grounds::get, startsA.keySet(), startsB.keySet(), link.b(),
+                (x, z) -> inReach(link, x, z) && land.owns(x, z), (x, z) -> inReach(link, x, z) && whole.contains(x, z), bend(startsA, startsB));
         }
         if (path == null) {
             // The best street ends may be boxed in; allow every other one on this link's land.
             startsA = new TreeMap<>(startsA);
             startsB = new TreeMap<>(startsB);
-            for (Start s : streetStarts(link, link.a(), 10, area)) {
+            for (Start s : streetStarts(link, link.a(), CLEAR_VIEW.length - 1, area)) {
                 startsA.putIfAbsent(s.grid(), s);
             }
-            for (Start s : streetStarts(link, link.b(), 10, area)) {
+            for (Start s : streetStarts(link, link.b(), CLEAR_VIEW.length - 1, area)) {
                 startsB.putIfAbsent(s.grid(), s);
             }
-            path = RouteSearch.find(grounds::get, startsA.keySet(), startsB::containsKey, link.b(),
-                (x, z) -> inReach(link, x, z) && land.owns(x, z), (x, z) -> inReach(link, x, z) && whole.contains(x, z));
+            path = RouteSearch.find(grounds::get, startsA.keySet(), startsB.keySet(), link.b(),
+                (x, z) -> inReach(link, x, z) && land.owns(x, z), (x, z) -> inReach(link, x, z) && whole.contains(x, z), bend(startsA, startsB));
             note(path == null ? "no route from any street end" : "route from a second-choice street end");
         }
         if (path == null) {
             note("failed: no route");
             return Optional.empty();
         }
-        List<double[]> line = new ArrayList<>(startsA.get(path.getFirst()).lead());
+        Start first = startsA.get(path.getFirst()), last = startsB.get(path.getLast());
+        List<double[]> line = new ArrayList<>(first.lead());
         path.forEach(n -> line.add(new double[]{n.x(), n.z()}));
-        line.addAll(startsB.get(path.getLast()).lead().reversed());
+        line.addAll(last.lead().reversed());
 
-        List<double[]> smooth = Shaper.smooth(line, whole);
+        List<double[]> smooth = Shaper.smooth(line, whole, first.straight(), last.straight());
         if (forkA != null) {
             smooth = afterLastMeeting(smooth, List.of(forkA));
         }
@@ -236,30 +266,31 @@ public final class NetworkPlanner {
             (tile.x() + 1) * TILE + margin, (tile.z() + 1) * TILE + margin);
     }
 
-    /** The street end on this link's own land that lies furthest towards the other village. */
-    private Optional<Start> streetStart(Link link, Node village, Area area) {
-        for (int clear : CLEAR_VIEW) {
-            List<Start> starts = streetStarts(link, village, clear, area);
+    /** The street ends on this link's own land with the most open land in front of them; the route search picks one. */
+    private List<Start> streetStarts(Link link, Node village, Area area) {
+        for (int view = 0; view < CLEAR_VIEW.length; view++) {
+            List<Start> starts = streetStarts(link, village, view, area);
             if (!starts.isEmpty()) {
-                return Optional.of(starts.getFirst());
+                return starts;
             }
         }
-        return Optional.empty();
+        return List.of();
     }
 
-    /** All street ends on this link's own land, best first. */
-    private List<Start> streetStarts(Link link, Node village, int clear, Area area) {
+    /** All street ends on this link's own land, those towards the other village first. */
+    private List<Start> streetStarts(Link link, Node village, int view, Area area) {
         Node other = link.other(village);
         double dx = (other.x() - village.x()) / link.length(), dz = (other.z() - village.z()) / link.length();
         Land land = lands.get(link);
-        return usableEnds(village, clear).stream()
+        Area own = (x, z) -> land.owns(x, z) && clearOfStructures(x, z);
+        return usableEnds(village, CLEAR_VIEW[view]).stream()
             .filter(e -> land.owns(e.pos().x() + 0.5, e.pos().z() + 0.5))
             .sorted(Comparator.comparingDouble((StreetEnd e) -> {
                 double x = e.pos().x() - village.x(), z = e.pos().z() - village.z();
                 double along = x * dx + z * dz, aside = Math.abs(x * dz - z * dx);
                 return -(along - aside / 2 + 16 * (e.dirX() * dx + e.dirZ() * dz));
             }).thenComparing(e -> e.pos().x()).thenComparing(e -> e.pos().z()).thenComparing(e -> e.dirX()))
-            .map(e -> lead(e, village, area)).flatMap(Optional::stream).toList();
+            .map(e -> lead(e, village, STRAIGHT[view], own, area)).flatMap(Optional::stream).toList();
     }
 
     /** Whether a road can get away from here, or is shut in between houses. */
@@ -292,12 +323,25 @@ public final class NetworkPlanner {
         }).toList();
     }
 
-    private Optional<Start> lead(StreetEnd end, Node village, Area area) {
+    /** Continues a street in a straight line, unless that would run up or down a steep hill (decision D20). */
+    private Optional<Start> lead(StreetEnd end, Node village, int straight, Area own, Area area) {
         double x = end.pos().x() + 0.5, z = end.pos().z() + 0.5;
-        double[] out = {x + end.dirX() * 8, z + end.dirZ() * 8};
-        List<Box> pieces = layouts.get(village).pieces();
-        return connect(out, x + end.dirX() * 24, z + end.dirZ() * 24, pieces, area)
-            .map(grid -> new Start(List.of(new double[]{x, z}, out), grid));
+        Village layout = layouts.get(village);
+        int length = 0;
+        for (int k = 4; k <= straight; k += 4) {
+            double px = x + end.dirX() * k, pz = z + end.dirZ() * k;
+            int height = oracle.column((int) Math.floor(px), (int) Math.floor(pz), layout).surfaceY();
+            if (!own.contains(px, pz) || !free(layout.pieces(), 1, px, pz) || Math.abs(height - end.pos().y()) > HILL) {
+                break;
+            }
+            length = k;
+        }
+        int out = Math.max(4, length), ahead = out + 16;
+        boolean turn = length < Math.min(12, straight);
+        double extra = CROOKED * (straight - length) / straight;
+        double[] tip = {x + end.dirX() * out, z + end.dirZ() * out};
+        return connect(tip, x + end.dirX() * ahead, z + end.dirZ() * ahead, layout.pieces(), area)
+            .map(grid -> new Start(List.of(new double[]{x, z}, tip), grid, turn ? 0 : out, turn ? 0 : end.dirX(), turn ? 0 : end.dirZ(), extra));
     }
 
     /** The grid point closest to a wish that can be reached in a straight line without touching a house. */
@@ -337,7 +381,7 @@ public final class NetworkPlanner {
         List<Box> houses = new ArrayList<>(layouts.get(link.a()).pieces());
         houses.addAll(layouts.get(link.b()).pieces());
         Area area = (x, z) -> land.owns(x, z) && free(houses, HOUSE_MARGIN, x, z) && clearOfStructures(x, z);
-        return streetStart(link, link.a(), area).isPresent() && streetStart(link, link.b(), area).isPresent();
+        return !streetStarts(link, link.a(), area).isEmpty() && !streetStarts(link, link.b(), area).isEmpty();
     }
 
     private Area forkArea(Road fork, Node village) {
@@ -348,9 +392,11 @@ public final class NetworkPlanner {
         return (x, z) -> distance(village, x, z) <= FORK_RANGE && land.owns(x, z);
     }
 
-    private Map<Node, Start> starts(Link link, Node village, Optional<Start> street, Road fork, Area area) {
-        if (street.isPresent()) {
-            return Map.of(street.get().grid(), street.get());
+    private Map<Node, Start> starts(Link link, Node village, List<Start> streets, Road fork, Area area) {
+        if (!streets.isEmpty()) {
+            Map<Node, Start> out = new TreeMap<>();
+            streets.forEach(s -> out.putIfAbsent(s.grid(), s));
+            return out;
         }
         if (fork != null) {
             note("start: forks from another road");
@@ -367,7 +413,7 @@ public final class NetworkPlanner {
                 double[] from = {x, z};
                 Optional<Node> grid = connect(from, x + dx * 16, z + dz * 16, pieces, area);
                 if (grid.isPresent()) {
-                    return Map.of(grid.get(), new Start(List.of(from), grid.get()));
+                    return Map.of(grid.get(), new Start(from, grid.get()));
                 }
             }
         }
@@ -381,7 +427,7 @@ public final class NetworkPlanner {
             for (Point p : road.points()) {
                 if (p.kind() == Kind.ROAD && where.test(p)) {
                     Node grid = RouteSearch.snap(p.x(), p.z());
-                    out.putIfAbsent(grid, new Start(List.of(new double[]{p.x(), p.z()}), grid));
+                    out.putIfAbsent(grid, new Start(new double[]{p.x(), p.z()}, grid));
                 }
             }
         }
@@ -455,8 +501,8 @@ public final class NetworkPlanner {
             Area inside = (x, z) -> inReach(piece, x, z) && land.owns(x, z) && area.contains(x, z);
             Node goal = i < stops.size() ? stops.get(i) : link.b();
             List<Node> part = RouteSearch.find(grounds::get, i == 0 ? startsA.keySet() : Set.of(stops.get(i - 1)),
-                i < stops.size() ? goal::equals : startsB::containsKey, goal,
-                (x, z) -> inReach(piece, x, z) && land.owns(x, z) && lands.get(link).owns(x, z), inside);
+                i < stops.size() ? Set.of(goal) : startsB.keySet(), goal,
+                (x, z) -> inReach(piece, x, z) && land.owns(x, z) && lands.get(link).owns(x, z), inside, bend(startsA, startsB));
             if (part == null) {
                 return null;
             }
@@ -554,17 +600,18 @@ public final class NetworkPlanner {
         };
         Map<Node, Start> starts = new TreeMap<>(joints(own, p -> bounds.near(p.x(), p.z(), reach)));
         for (StreetEnd end : usableEnds(village, CLEAR_VIEW[0])) {
-            lead(end, village, area).ifPresent(s -> starts.putIfAbsent(s.grid(), s));
+            lead(end, village, STRAIGHT[0], area, area).ifPresent(s -> starts.putIfAbsent(s.grid(), s));
         }
         List<Node> path = RouteSearch.search(grounds::get, starts.keySet(),
-            n -> grounds.get(n).water() && isOcean(n.x(), n.z()), null, area, RouteSearch.STEP);
+            n -> grounds.get(n).water() && isOcean(n.x(), n.z()), List.of(), area, RouteSearch.STEP, bend(starts, Map.of()));
         if (path == null) {
             note("village dock: ocean not reachable");
             return Optional.empty();
         }
-        List<double[]> line = new ArrayList<>(starts.get(path.getFirst()).lead());
+        Start first = starts.get(path.getFirst());
+        List<double[]> line = new ArrayList<>(first.lead());
         path.forEach(n -> line.add(new double[]{n.x(), n.z()}));
-        List<double[]> smooth = afterLastMeeting(Shaper.smooth(line, area), own);
+        List<double[]> smooth = afterLastMeeting(Shaper.smooth(line, area, first.straight(), 0), own);
         int shore = 0;
         while (shore < smooth.size() && !(column(smooth.get(shore)).water() && isOcean(smooth.get(shore)[0], smooth.get(shore)[1]))) {
             shore++;

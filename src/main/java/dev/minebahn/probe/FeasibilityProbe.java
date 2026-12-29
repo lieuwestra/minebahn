@@ -87,12 +87,17 @@ public final class FeasibilityProbe implements Listener {
         part("populator", this::populator);
         part("columns", this::columns);
         part("roads", this::roads);
+        part("tour", () -> new Tour(world, oracle, pool, this::say).run(Integer.getInteger("minebahn.map", 1500)));
         say("DONE");
         plugin.getServer().getScheduler().runTask(plugin, () -> plugin.getServer().shutdown());
     }
 
     private interface Part {
         void run() throws Exception;
+    }
+
+    interface Say {
+        void say(String format, Object... args);
     }
 
     private void part(String name, Part part) {
@@ -293,6 +298,7 @@ public final class FeasibilityProbe implements Listener {
         List<Road> roads = RoadMap.plan(planner, 0, 0, radius, pool);
         double planning = (System.nanoTime() - t) / 1e9;
         RoadMap.check(planner, roads).forEach(line -> say("network: %s", line));
+        dev.minebahn.map.RoadQuality.report(oracle, planner, roads).forEach(line -> say("network: %s", line));
         say("network: %d roads planned in %.1f s on 4 threads", roads.size(), planning);
         java.nio.file.Path file = plugin.getDataPath().resolve("maps/map.png");
         java.nio.file.Files.createDirectories(file.getParent());

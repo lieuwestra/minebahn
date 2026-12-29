@@ -19,6 +19,12 @@ final class RouteSearch {
     /** Distance between grid points in blocks. */
     static final int STEP = 16;
 
+    /** Grid of the last search, which finds short detours around small peaks. */
+    private static final int FINE = 8;
+
+    /** The last search stays this close to the detailed result. */
+    private static final int NARROW = 24;
+
     /** Grid of the rough search. A multiple of {@link #STEP}, so both searches share their height lookups. */
     private static final int WIDE = 48;
 
@@ -28,6 +34,15 @@ final class RouteSearch {
     /** Extra cost of leaving land, so that one wide crossing beats many small ones. */
     private static final double ENTER_WATER = 40;
 
+    /**
+     * Extra cost, in blocks of road, for every block up or down. A steady climb costs the same along every route,
+     * so this only makes a difference for needless ups and downs (decision D20).
+     */
+    private static final double CLIMB = 4;
+
+    /** A height difference that costs nothing extra in one step, because the finished road evens it out. */
+    private static final int BUMP = 1;
+
     record Ground(int height, boolean water, boolean excluded) {}
 
     interface Terrain {
@@ -36,6 +51,13 @@ final class RouteSearch {
 
     interface Area {
         boolean contains(double x, double z);
+    }
+
+    /** Extra cost of going from one point to the next, such as for a sharp turn at a village street. */
+    interface Bend {
+        Bend NONE = (from, to) -> 0;
+
+        double cost(Node from, Node to);
     }
 
     private record Open(Node node, double score) {}
@@ -52,12 +74,39 @@ final class RouteSearch {
 
     /**
      * Same as {@link #search}, but much cheaper over long distances: a rough search on a wide grid comes first,
-     * then a detailed one close to its result. Falls back to a full search if that finds nothing.
+     * then a detailed one close to its result, then a fine one close to that. Falls back to a full search if that finds nothing.
+     *
+     * @param goals where the route may end; {@code target} is only used to steer the rough search
      */
-    static List<Node> find(Terrain terrain, Collection<Node> sources, Predicate<Node> goal, Node target, Area rough, Area area) {
+    static List<Node> find(Terrain terrain, Collection<Node> sources, Collection<Node> goals, Node target, Area rough, Area area, Bend bend) {
+        List<Node> path = detailed(terrain, sources, goals, target, rough, area, bend);
+        if (path == null) {
+            return null;
+        }
+        Set<Node> corridor = new HashSet<>();
+        for (int i = 0; i < path.size(); i++) {
+            Node a = path.get(Math.max(0, i - 1)), b = path.get(i);
+            for (int x : new int[]{b.x(), (a.x() + b.x()) / 2}) {
+                for (int dx = -NARROW; dx <= NARROW; dx += FINE) {
+                    for (int dz = -NARROW; dz <= NARROW; dz += FINE) {
+                        corridor.add(new Node(x + dx, (x == b.x() ? b.z() : (a.z() + b.z()) / 2) + dz));
+                    }
+                }
+            }
+        }
+        List<Node> ends = List.of(path.getLast());
+        List<Node> fine = search(terrain, List.of(path.getFirst()), ends::contains, ends,
+            (x, z) -> corridor.contains(snap(x, z, FINE)) && area.contains(x, z), FINE, bend);
+        return fine == null ? path : fine;
+    }
+
+    private static List<Node> detailed(Terrain terrain, Collection<Node> sources, Collection<Node> goals, Node target, Area rough, Area area, Bend bend) {
+        Set<Node> wanted = new HashSet<>(goals);
+        // With many goals, looking at all of them for every point would take longer than it saves.
+        Collection<Node> steer = goals.size() <= 12 ? goals : List.of(target);
         List<Node> roughSources = sources.stream().map(n -> snap(n.x(), n.z(), WIDE)).distinct().toList();
-        List<Node> guide = search(terrain, roughSources, n -> VillageGraph.distanceSquared(n, target) <= WIDE * WIDE * 4L, target,
-            (x, z) -> rough.contains(x, z) || near(roughSources, x, z), WIDE);
+        List<Node> guide = search(terrain, roughSources, n -> VillageGraph.distanceSquared(n, target) <= WIDE * WIDE * 4L, List.of(target),
+            (x, z) -> rough.contains(x, z) || near(roughSources, x, z), WIDE, Bend.NONE);
         if (guide != null) {
             Set<Node> corridor = new HashSet<>();
             List<Node> along = new ArrayList<>(guide);
@@ -77,12 +126,13 @@ final class RouteSearch {
                     }
                 }
             }
-            List<Node> path = search(terrain, sources, goal, target, (x, z) -> corridor.contains(snap(x, z)) && area.contains(x, z), STEP);
+            List<Node> path = search(terrain, sources, wanted::contains, steer,
+                (x, z) -> corridor.contains(snap(x, z)) && area.contains(x, z), STEP, bend);
             if (path != null) {
                 return path;
             }
         }
-        return search(terrain, sources, goal, target, area, STEP);
+        return search(terrain, sources, wanted::contains, steer, area, STEP, bend);
     }
 
     private static boolean near(List<Node> nodes, double x, double z) {
@@ -96,10 +146,10 @@ final class RouteSearch {
 
     /**
      * @param sources places to start from, all free of charge
-     * @param target  steers the search; may be null when only {@code goal} is known
+     * @param steer   places that direct the search; empty when only {@code goal} is known
      * @return points from source to goal, or null if there is no way
      */
-    static List<Node> search(Terrain terrain, Collection<Node> sources, Predicate<Node> goal, Node target, Area area, int step) {
+    static List<Node> search(Terrain terrain, Collection<Node> sources, Predicate<Node> goal, Collection<Node> steer, Area area, int step, Bend bend) {
         Map<Node, Double> cost = new HashMap<>();
         Map<Node, Node> from = new HashMap<>();
         Set<Node> done = new HashSet<>();
@@ -107,7 +157,7 @@ final class RouteSearch {
             p.score != q.score ? Double.compare(p.score, q.score) : p.node.compareTo(q.node));
         for (Node source : sources) {
             cost.put(source, 0.0);
-            open.add(new Open(source, estimate(source, target)));
+            open.add(new Open(source, estimate(source, steer)));
         }
         while (!open.isEmpty()) {
             Node at = open.poll().node;
@@ -130,11 +180,12 @@ final class RouteSearch {
                         || !area.contains((at.x() + next.x()) / 2.0, (at.z() + next.z()) / 2.0)) {
                         continue;
                     }
-                    double total = cost.get(at) + stepCost(here, terrain.at(next), dx != 0 && dz != 0 ? step * Math.sqrt(2) : step);
+                    double total = cost.get(at) + stepCost(here, terrain.at(next), dx != 0 && dz != 0 ? step * Math.sqrt(2) : step)
+                        + bend.cost(at, next);
                     if (total < cost.getOrDefault(next, Double.MAX_VALUE)) {
                         cost.put(next, total);
                         from.put(next, at);
-                        open.add(new Open(next, total + estimate(next, target)));
+                        open.add(new Open(next, total + estimate(next, steer)));
                     }
                 }
             }
@@ -142,8 +193,12 @@ final class RouteSearch {
         return null;
     }
 
-    private static double estimate(Node n, Node target) {
-        return target == null ? 0 : Math.sqrt(VillageGraph.distanceSquared(n, target));
+    private static double estimate(Node n, Collection<Node> steer) {
+        long nearest = Long.MAX_VALUE;
+        for (Node target : steer) {
+            nearest = Math.min(nearest, VillageGraph.distanceSquared(n, target));
+        }
+        return steer.isEmpty() ? 0 : Math.sqrt(nearest);
     }
 
     private static double stepCost(Ground a, Ground b, double length) {
@@ -155,6 +210,6 @@ final class RouteSearch {
         if (b.excluded) {
             factor += 2;
         }
-        return length * factor + (b.water && !a.water ? ENTER_WATER : 0);
+        return length * factor + CLIMB * Math.max(0, Math.abs(a.height - b.height) - BUMP) + (b.water && !a.water ? ENTER_WATER : 0);
     }
 }

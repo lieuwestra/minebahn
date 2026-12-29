@@ -54,6 +54,28 @@ Two network maps of 3000 x 3000 blocks (36 roads) show how much the land is chan
 
 576 chunks took 14.7 s without roads and 17.5 s with roads. The extra time was 4.8 s in milestone 3 and is 2.8 s now. This larger area around the first village also passed every check above. The computer was busy with other work, so treat this as rough.
 
+## After the first visit
+
+The first walk through the game led to [D20](DECISIONS.md#d20-village-exits-humps-and-decks). The same three maps of 5000 x 5000 blocks before and after:
+
+| | Before | After |
+|---|---|---|
+| Roads leaving a village within 10 degrees of the street | 102 of 204 | 186 of 204 |
+| Roads leaving at more than 20 degrees | 61 | 12 |
+| Humps of 3 blocks or more, up and down again within 64 blocks | 288 | 88 |
+| Humps of 5 blocks or more | 91 | 11 |
+| Up and down per km of road | 132 to 148 blocks | 93 to 111 blocks |
+| Steepest long climb | 44 blocks up in 64 | 43 blocks up in 64 |
+| Total length of road on land | 82.1 km | 84.0 km |
+| Time to plan all three maps | 54 s | 69 s |
+
+- Of the 12 sharp turns, 6 face a hill or drop of 9 to 37 blocks. Most of the others are at village edges where the road has too little land of its own to go straight.
+- Roads now avoid deep holes more often, so plank decks are rarer: 40 planned points more than 6 blocks above the land, against 73 before.
+- Eleven areas of generated land, 1435 blocks of road: no place where a player must jump, no road blocks different in reverse order, no steep planks, and every street joined within one block of its height.
+- A new world starts as fast as before.
+
+`tools/measure.sh` repeats the map measurements and `tools/play-server.sh` starts a server with a menu of examples.
+
 ## Known limits
 
 - At cliffs, the road can climb on a high staircase. This is rare.

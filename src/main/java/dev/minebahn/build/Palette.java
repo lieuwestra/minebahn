@@ -53,6 +53,11 @@ record Palette(Material common, Material second, Material rare, Material slab, M
         return biome.contains("taiga") ? TAIGA : DEFAULT;
     }
 
+    /** Carries steep road high above the land. */
+    Material wall() {
+        return filler == DIRT ? COBBLESTONE : filler;
+    }
+
     Material surface(double roll) {
         return roll < 0.7 ? common : roll < 0.9 ? second : rare;
     }

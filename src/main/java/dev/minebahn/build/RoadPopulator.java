@@ -33,6 +33,10 @@ public final class RoadPopulator extends BlockPopulator {
     private static final int HEADROOM = 4;
     /** Lower land than this is not filled up; planks go across. */
     private static final int MAX_FILL = 6;
+    /** Steep road is never made of planks. It stands on stone down to land at most this much lower. */
+    private static final int MAX_WALL = 24;
+    /** Over anything deeper, steep road is only this many blocks thick. */
+    private static final int ARCH = 2;
     /** Land up to this much higher is dug away to the sky; under anything higher only the headroom is cleared. */
     private static final int MAX_CUT = 12;
     /** Neighbouring chunks may grow leaves over a road that is already there; this strip around the chunk is cleaned up. */
@@ -42,7 +46,7 @@ public final class RoadPopulator extends BlockPopulator {
     private record Spot(int x, int z) {}
 
     /** @param height height of the road in half blocks, see {@link dev.minebahn.plan.Heights} */
-    private record Hit(double distance, int height, double dirX, double dirZ) {
+    private record Hit(double distance, int height, boolean gentle, double dirX, double dirZ) {
         /** Top full block, with a slab above it if {@link #half}. */
         int y() { return Math.floorDiv(height, 2); }
         boolean half() { return (height & 1) != 0; }
@@ -92,7 +96,7 @@ public final class RoadPopulator extends BlockPopulator {
                 double t = length == 0 ? 0 : Math.clamp((px * dx + pz * dz) / length, 0, 1);
                 double ox = px - t * dx, oz = pz - t * dz, distance = Math.sqrt(ox * ox + oz * oz);
                 if (distance <= reach) {
-                    hits.merge(new Spot(x, z), new Hit(distance, piece.height(t), dx, dz), (p, q) -> q.closerThan(p) ? q : p);
+                    hits.merge(new Spot(x, z), new Hit(distance, piece.height(t), piece.gentle(t), dx, dz), (p, q) -> q.closerThan(p) ? q : p);
                 }
             }
         }
@@ -163,10 +167,14 @@ public final class RoadPopulator extends BlockPopulator {
             }
             Palette palette = palette(spot, hit);
             BlockFace up = hit.half() ? null : stairs(spot, hit);
-            boolean deck = land.y < y - MAX_FILL;
+            boolean high = land.y < y - MAX_FILL, deck = high && hit.gentle;
             int top = y + HEADROOM + (hit.half() ? 1 : 0);
             clear(spot, y + 1, land.y - y <= MAX_CUT ? Math.max(top, land.y + 1) : top); // one more, for a tree on top
-            if (!deck) {
+            if (high && !deck) {
+                for (int fill = land.y < y - MAX_WALL ? y - ARCH : land.y + 1; fill < y; fill++) {
+                    region.setType(x, fill, z, palette.wall());
+                }
+            } else if (!deck) {
                 // Grass, paths and the like do not belong under other blocks.
                 for (int fill = Math.min(land.y, y - 1); fill < y; fill++) {
                     if (fill > land.y || fill == land.y && buried(land.top.getMaterial()) || !region.getType(x, fill, z).isSolid()) {
@@ -179,7 +187,7 @@ public final class RoadPopulator extends BlockPopulator {
             } else if (deck) {
                 region.setType(x, y, z, palette.deck());
             } else {
-                region.setType(x, y, z, hit.half() ? palette.filler() : surface(spot, palette));
+                region.setType(x, y, z, high ? palette.wall() : hit.half() ? palette.filler() : surface(spot, palette));
             }
             if (hit.half()) {
                 region.setType(x, y + 1, z, deck ? palette.deckSlab() : palette.slab());

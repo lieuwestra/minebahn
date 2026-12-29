@@ -88,7 +88,8 @@ class NetworkPlannerTest {
             planner.road(link).ifPresent(road -> road.points().forEach(p -> {
                 seen.add(p.kind());
                 if (p.x() > 904 && p.x() < 1096) assertEquals(Kind.GAP, p.kind());
-                if (p.kind() == Kind.ROAD) assertTrue(p.x() >= -1500 && !(p.x() > 900.5 && p.x() < 1099));
+                // The jungle is every whole block from 901 to 1099.
+                if (p.kind() == Kind.ROAD) assertTrue(p.x() >= -1500 && !(p.x() >= 901 && p.x() < 1100), "road at " + p);
             }));
         }
         assertTrue(seen.containsAll(List.of(Kind.ROAD, Kind.FORD, Kind.GAP)), seen.toString());
@@ -216,7 +217,7 @@ class NetworkPlannerTest {
     }
 
     private static double[] heights(int[] ground, boolean[] fixed) {
-        return Shaper.heights(java.util.Arrays.stream(ground).asDoubleStream().toArray(), fixed, lengths(ground.length));
+        return Shaper.heights(java.util.Arrays.stream(ground).asDoubleStream().toArray(), fixed, new boolean[ground.length], lengths(ground.length));
     }
 
     private static double[] lengths(int n) {
@@ -283,5 +284,110 @@ class NetworkPlannerTest {
             }
         }
         assertTrue(joined > 0);
+    }
+
+    // ---- decision D20 -----------------------------------------------------------------------------------
+
+    private static List<Node> route(RouteSearch.Terrain land) {
+        Node from = new Node(0, 0), to = new Node(480, 0);
+        return RouteSearch.find(land, List.of(from), List.of(to), to, (x, z) -> true, (x, z) -> true, RouteSearch.Bend.NONE);
+    }
+
+    private static int climbed(RouteSearch.Terrain land, List<Node> path) {
+        int sum = 0;
+        for (int i = 1; i < path.size(); i++) sum += Math.abs(land.at(path.get(i)).height() - land.at(path.get(i - 1)).height());
+        return sum;
+    }
+
+    @Test
+    void smallPeaksAreWalkedAround() {
+        RouteSearch.Terrain peak = n -> new RouteSearch.Ground(
+            70 + (int) Math.max(0, 12 - Math.sqrt((n.x() - 240.0) * (n.x() - 240.0) + n.z() * (double) n.z()) / 2), false, false);
+        List<Node> path = route(peak);
+        assertTrue(climbed(peak, path) <= 4, "up and down " + climbed(peak, path));
+        assertTrue(path.stream().allMatch(n -> Math.abs(n.z()) <= 48), "a short detour is enough: " + path);
+    }
+
+    @Test
+    void longClimbsAreKept() {
+        RouteSearch.Terrain slope = n -> new RouteSearch.Ground(70 + Math.clamp((n.x() - 200) / 2, 0, 40), false, false);
+        List<Node> path = route(slope);
+        double length = 0;
+        for (int i = 1; i < path.size(); i++) length += Math.sqrt(VillageGraph.distanceSquared(path.get(i - 1), path.get(i)));
+        assertTrue(length < 480 * 1.1, "no detour: " + length);
+        assertEquals(40, climbed(slope, path));
+        int[] ground = new int[60];
+        for (int i = 0; i < 60; i++) ground[i] = 70 + 3 * Math.clamp(i - 20, 0, 15);
+        assertArrayEquals(ground, Shaper.cutPeaks(ground));
+    }
+
+    @Test
+    void narrowPeaksAreCutAndLowBumpsAreNot() {
+        int[] ground = new int[40];
+        java.util.Arrays.fill(ground, 70);
+        ground[9] = ground[10] = 72;
+        ground[24] = ground[26] = 73;
+        ground[25] = 79;
+        int[] cut = Shaper.cutPeaks(ground);
+        assertEquals(72, cut[10]);
+        assertEquals(70, cut[24]);
+        assertEquals(75, cut[25]); // never deeper than 4 blocks
+        // A street that ends higher than the land around it is not a peak, and neither is a climb up to it.
+        int[] street = new int[30];
+        for (int i = 0; i < 30; i++) street[i] = i < 2 ? 75 : i < 20 ? 70 : 50 + i;
+        assertArrayEquals(street, Shaper.cutPeaks(street));
+    }
+
+    @Test
+    void decksAreAlmostLevel() {
+        int n = 40;
+        double[] y = new double[n];
+        boolean[] pit = new boolean[n];
+        for (int i = 0; i < n; i++) y[i] = 70 + Math.clamp(i - 15, 0, 10);
+        for (int i = 18; i < 23; i++) pit[i] = true;
+        double[] wish = Shaper.heights(y, new boolean[n], pit, lengths(n));
+        for (int i = 18; i < 23; i++) assertTrue(Math.abs(wish[i + 1] - wish[i]) <= 0.2 * Shaper.SPACING + 1e-9, "slope at " + i);
+        Heights heights = Heights.fit(wish, new boolean[n], lengths(n));
+        assertTrue(heights.gentle(20, 0.5));
+        assertTrue(!Heights.fit(new double[]{70, 74, 78, 82, 86}, new boolean[5], lengths(5)).gentle(2, 0.5));
+    }
+
+    /** The share of roads that leave their village in the direction of the street. */
+    private static double straightExits(FakeLand land) {
+        NetworkPlanner planner = new NetworkPlanner(land, Settings.DEFAULT);
+        int straight = 0, all = 0;
+        for (Link link : links(planner)) {
+            Optional<Road> road = planner.road(link);
+            if (road.isEmpty()) continue;
+            Point a = road.get().points().getFirst(), b = road.get().points().get(5);
+            for (var end : planner.layout(link.a()).streetEnds()) {
+                if (Math.abs(end.pos().x() + 0.5 - a.x()) > 0.1 || Math.abs(end.pos().z() + 0.5 - a.z()) > 0.1) continue;
+                all++;
+                double along = (b.x() - a.x()) * end.dirX() + (b.z() - a.z()) * end.dirZ();
+                double aside = Math.abs((b.x() - a.x()) * end.dirZ() - (b.z() - a.z()) * end.dirX());
+                if (along > 0 && aside <= along / 5) straight++;
+            }
+        }
+        assertTrue(all > 10, "exits: " + all);
+        return (double) straight / all;
+    }
+
+    @Test
+    void roadsContinueStreetsInAStraightLineUnlessThereIsAHill() {
+        double flat = straightExits(new FakeLand(3) {
+            @Override public Column column(int x, int z) { return new Column(70, 70); }
+        });
+        assertTrue(flat > 0.9, "straight on flat land: " + flat);
+        double hills = straightExits(new FakeLand(3) {
+            // Every street ends at a wall of 30 blocks, 12 blocks further on.
+            @Override public Column column(int x, int z) {
+                Cell cell = new Cell(Math.floorDiv(x, 34 * 16), Math.floorDiv(z, 34 * 16));
+                Pos c = candidate(cell);
+                int far = Math.max(Math.abs(x - c.x()), Math.abs(z - c.z()));
+                int y = far >= 48 && far < 90 ? 100 : 70;
+                return new Column(y, y);
+            }
+        });
+        assertTrue(hills < flat, "with hills: " + hills);
     }
 }

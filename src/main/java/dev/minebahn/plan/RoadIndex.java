@@ -31,6 +31,9 @@ public final class RoadIndex {
         public Point b() { return road.points().get(to); }
         /** Height in half blocks, {@code t} from 0 at a to 1 at b. */
         public int height(double t) { return road.heights().at(to, t); }
+
+        /** Whether the road is almost level here, so it may be a plank deck. */
+        public boolean gentle(double t) { return road.heights().gentle(to, t); }
     }
 
     /** Everything needed to build one chunk: road pieces, and village buildings and streets that must stay as they are. */
