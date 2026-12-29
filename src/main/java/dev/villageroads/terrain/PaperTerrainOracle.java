@@ -1,0 +1,302 @@
+package dev.villageroads.terrain;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.StructureTags;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NoiseColumn;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.JigsawBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import org.bukkit.World;
+import org.bukkit.craftbukkit.CraftWorld;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
+
+/** The only class that uses server internals (decision D2). */
+public final class PaperTerrainOracle implements TerrainOracle {
+
+    /** Structures can stick out this far from the chunk they start in. */
+    private static final int OBSTACLE_REACH = 128;
+
+    /** Most land surface lies between these heights. */
+    private static final int USUAL_LOW = 48;
+    private static final int USUAL_HIGH = 112;
+    /** Land this high can have overhangs above it that reach out of the usual slice. */
+    private static final int MOUNTAIN = 88;
+
+    /** Structures that end this far below the surface are not in the way. */
+    private static final int BURIED = 8;
+
+    private final ServerLevel level;
+    private final ChunkGenerator generator;
+    private final ChunkGeneratorStructureState state;
+    private final Holder<StructureSet> villageSet;
+    private final RandomSpreadStructurePlacement placement;
+    private final BiomeManager biomes;
+    private final List<StructureSet> obstacleSets;
+    private final Map<ObstacleKey, Optional<Box>> obstacles = new ConcurrentHashMap<>();
+
+    public PaperTerrainOracle(World world) {
+        level = ((CraftWorld) world).getHandle();
+        generator = level.getChunkSource().getGenerator();
+        state = level.getChunkSource().getGeneratorState();
+        villageSet = state.possibleStructureSets().stream()
+            .filter(set -> set.value().placement() instanceof RandomSpreadStructurePlacement)
+            .filter(set -> set.value().structures().stream().anyMatch(e -> e.structure().is(StructureTags.VILLAGE)))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("World " + world.getName() + " generates no villages"));
+        placement = (RandomSpreadStructurePlacement) villageSet.value().placement();
+        obstacleSets = state.possibleStructureSets().stream().filter(set -> set != villageSet).map(Holder::value)
+            .filter(set -> set.placement() instanceof RandomSpreadStructurePlacement)
+            .filter(set -> set.structures().stream().anyMatch(
+                e -> e.structure().value().step() == GenerationStep.Decoration.SURFACE_STRUCTURES))
+            .toList();
+        biomes = new BiomeManager(
+            generator.getBiomeSource().createUncachedResolver(state.randomState()),
+            BiomeManager.obfuscateSeed(level.getSeed()));
+    }
+
+    @Override
+    public int cellSizeChunks() {
+        return placement.spacing();
+    }
+
+    private ChunkPos candidateChunk(Cell cell) {
+        return placement.getPotentialStructureChunk(
+            state.getLevelSeed(), cell.x() * placement.spacing(), cell.z() * placement.spacing());
+    }
+
+    @Override
+    public Pos candidate(Cell cell) {
+        ChunkPos pos = candidateChunk(cell);
+        return new Pos(pos.getMiddleBlockX(), generator.getSeaLevel(), pos.getMiddleBlockZ());
+    }
+
+    @Override
+    public boolean hasVillage(Cell cell) {
+        return pick(cell, (entry, pos) -> entry.structure().value().findValidGenerationPoint(context(entry, pos)).isPresent()
+            ? Optional.of(entry.structure().is(StructureTags.VILLAGE)) : Optional.empty()).orElse(false);
+    }
+
+    @Override
+    public Optional<Village> village(Cell cell) {
+        return pick(cell, (entry, pos) -> Optional.of(start(entry, pos)).filter(StructureStart::isValid)
+            .map(start -> Map.entry(entry, start)))
+            .filter(found -> found.getKey().structure().is(StructureTags.VILLAGE))
+            .map(found -> describe(found.getKey(), found.getValue()));
+    }
+
+    /** Mirrors ChunkGenerator.createStructures: weighted picks until one variant accepts the location. */
+    private <T> Optional<T> pick(Cell cell, BiFunction<StructureSet.StructureSelectionEntry, ChunkPos, Optional<T>> attempt) {
+        return pick(villageSet.value(), placement, candidateChunk(cell), attempt);
+    }
+
+    private <T> Optional<T> pick(StructureSet set, RandomSpreadStructurePlacement placement, ChunkPos pos,
+                                 BiFunction<StructureSet.StructureSelectionEntry, ChunkPos, Optional<T>> attempt) {
+        var key = placement instanceof ChunkGeneratorStructureState.KeyedRandomSpreadStructurePlacement keyed ? keyed.key : null;
+        if (!placement.isStructureChunk(state, pos.x(), pos.z(), key)) {
+            return Optional.empty();
+        }
+        List<StructureSet.StructureSelectionEntry> entries = new ArrayList<>(set.structures());
+        WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0L));
+        random.setLargeFeatureSeed(state.getLevelSeed(), pos.x(), pos.z());
+        int total = entries.stream().mapToInt(StructureSet.StructureSelectionEntry::weight).sum();
+        while (!entries.isEmpty()) {
+            int index = 0;
+            if (set.structures().size() > 1) {
+                int roll = random.nextInt(total);
+                while ((roll -= entries.get(index).weight()) >= 0) {
+                    index++;
+                }
+            }
+            StructureSet.StructureSelectionEntry entry = entries.remove(index);
+            total -= entry.weight();
+            Optional<T> result = attempt.apply(entry, pos);
+            if (result.isPresent()) {
+                return result;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private StructureStart start(StructureSet.StructureSelectionEntry entry, ChunkPos pos) {
+        var structure = entry.structure().value();
+        var sampler = state.randomState().createClimateSampler(
+            net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+        return structure.generate(entry.structure(), level.dimension(), level.registryAccess(), generator,
+            generator.getBiomeSource(), sampler, state.randomState(), level.getServer().getStructureTemplateManager(),
+            state.getLevelSeed(), pos, 0, level, structure.biomes()::contains);
+    }
+
+    private Structure.GenerationContext context(StructureSet.StructureSelectionEntry entry, ChunkPos pos) {
+        var sampler = state.randomState().createClimateSampler(
+            net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+        return new Structure.GenerationContext(level.registryAccess(), generator, generator.getBiomeSource(), sampler,
+            state.randomState(), level.getServer().getStructureTemplateManager(), state.getLevelSeed(), pos, level,
+            entry.structure().value().biomes()::contains);
+    }
+
+    private Village describe(StructureSet.StructureSelectionEntry entry, StructureStart start) {
+        return describe(entry.structure().unwrapKey().orElseThrow().identifier().toString(), start);
+    }
+
+    public Village describe(String type, StructureStart start) {
+        List<Box> pieces = new ArrayList<>();
+        List<StreetEnd> ends = new ArrayList<>();
+        for (StructurePiece piece : start.getPieces()) {
+            pieces.add(box(piece.getBoundingBox()));
+        }
+        var templates = level.getServer().getStructureTemplateManager();
+        for (StructurePiece piece : start.getPieces()) {
+            if (!(piece instanceof PoolElementStructurePiece pool) || !pool.getElement().toString().contains("/streets/")) {
+                continue;
+            }
+            // A street stops where one of its street connectors has no other piece in front of it.
+            for (var jigsaw : pool.getElement().getShuffledJigsawBlocks(
+                    templates, pool.getPosition(), pool.getRotation(), RandomSource.create(0L))) {
+                Direction front = JigsawBlock.getFrontFacing(jigsaw.state());
+                String target = jigsaw.pool().identifier().getPath();
+                if (front.getAxis().isVertical() || !(target.endsWith("/streets"))) {
+                    continue;
+                }
+                BlockPos at = jigsaw.pos();
+                BlockPos next = at.relative(front);
+                boolean continues = start.getPieces().stream().anyMatch(other -> other != piece
+                    && other instanceof PoolElementStructurePiece p && p.getElement().toString().contains("/streets/")
+                    && other.getBoundingBox().isInside(new BlockPos(next.getX(), other.getBoundingBox().minY(), next.getZ())));
+                if (!continues) {
+                    // Many streets are closed off by a small end cap; the road starts on its far side.
+                    for (int guard = 0; guard < 16; guard++) {
+                        BlockPos beyond = at.relative(front);
+                        if (start.getPieces().stream().noneMatch(other -> isEndCap(other, beyond))) {
+                            break;
+                        }
+                        at = beyond;
+                    }
+                    ends.add(new StreetEnd(new Pos(at.getX(), at.getY(), at.getZ()), front.getStepX(), front.getStepZ()));
+                }
+            }
+        }
+        return new Village(type, start.getChunkPos().x(), start.getChunkPos().z(),
+            box(start.getBoundingBox()), List.copyOf(pieces), List.copyOf(ends));
+    }
+
+    private static boolean isEndCap(StructurePiece piece, BlockPos at) {
+        BoundingBox box = piece.getBoundingBox();
+        return piece instanceof PoolElementStructurePiece pool && pool.getElement().toString().contains("/terminators/")
+            && box.isInside(new BlockPos(at.getX(), box.minY(), at.getZ()));
+    }
+
+    private static Box box(BoundingBox b) {
+        return new Box(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+    }
+
+    private record ObstacleKey(int set, int cellX, int cellZ) {}
+
+    @Override
+    public List<Box> obstacles(int minX, int minZ, int maxX, int maxZ) {
+        List<Box> found = new ArrayList<>();
+        for (int i = 0; i < obstacleSets.size(); i++) {
+            StructureSet set = obstacleSets.get(i);
+            var spread = (RandomSpreadStructurePlacement) set.placement();
+            int size = spread.spacing() * 16;
+            for (int x = Math.floorDiv(minX - OBSTACLE_REACH, size); x <= Math.floorDiv(maxX + OBSTACLE_REACH, size); x++) {
+                for (int z = Math.floorDiv(minZ - OBSTACLE_REACH, size); z <= Math.floorDiv(maxZ + OBSTACLE_REACH, size); z++) {
+                    ObstacleKey key = new ObstacleKey(i, x, z);
+                    obstacles.computeIfAbsent(key, k -> {
+                        ChunkPos pos = spread.getPotentialStructureChunk(
+                            state.getLevelSeed(), k.cellX() * spread.spacing(), k.cellZ() * spread.spacing());
+                        return pick(set, spread, pos, (entry, at) -> Optional.of(start(entry, at)).filter(StructureStart::isValid))
+                            .map(start -> box(start.getBoundingBox()))
+                            .filter(b -> b.maxY() > column((b.minX() + b.maxX()) / 2, (b.minZ() + b.maxZ()) / 2).groundY() - BURIED);
+                    }).filter(b -> b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ).ifPresent(found::add);
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Works through slices of the column, starting where the surface usually is. Computing a slice costs time in
+     * proportion to its height, so this is several times faster than looking at the whole column.
+     */
+    @Override
+    public Column column(int x, int z) {
+        int bottom = level.getMinY(), top = level.getMaxY() + 1;
+        if (bottom > USUAL_LOW || top < USUAL_HIGH) {
+            return wholeColumn(x, z);
+        }
+        Column usual = slice(x, z, USUAL_LOW, USUAL_HIGH);
+        if (usual != null && usual.surfaceY() >= MOUNTAIN) {
+            Column above = slice(x, z, USUAL_HIGH, top);
+            if (above != null) {
+                return above.groundY() >= USUAL_HIGH ? above : new Column(usual.groundY(), above.surfaceY());
+            }
+        }
+        if (usual != null && usual.groundY() >= USUAL_LOW) {
+            return usual;
+        }
+        Column below = slice(x, z, bottom, USUAL_LOW);
+        int ground = below == null ? bottom : below.groundY();
+        int surface = usual != null ? usual.surfaceY() : below == null ? bottom : below.surfaceY();
+        return new Column(Math.max(ground, bottom), surface);
+    }
+
+    /** The slow but simple version of {@link #column}, used to check it. */
+    public Column wholeColumn(int x, int z) {
+        Column column = slice(x, z, level.getMinY(), level.getMaxY() + 1);
+        return column == null ? new Column(level.getMinY(), level.getMinY()) : new Column(Math.max(column.groundY(), level.getMinY()), column.surfaceY());
+    }
+
+    /** Looks at heights from low (included) to high (excluded). Null if empty; ground is low - 1 if there is only fluid. */
+    private Column slice(int x, int z, int low, int high) {
+        NoiseColumn column = generator.getBaseColumn(x, z, LevelHeightAccessor.create(low, high - low), state.randomState());
+        int surface = Integer.MIN_VALUE;
+        for (int y = high - 1; y >= low; y--) {
+            BlockState block = column.getBlock(y);
+            if (block.isAir()) {
+                continue;
+            }
+            if (surface == Integer.MIN_VALUE) {
+                surface = y;
+            }
+            if (block.getFluidState().isEmpty()) {
+                return new Column(y, surface);
+            }
+        }
+        return surface == Integer.MIN_VALUE ? null : new Column(low - 1, surface);
+    }
+
+    @Override
+    public boolean freezes(int x, int y, int z) {
+        BlockPos pos = new BlockPos(x, y, z);
+        return biomes.getBiome(pos).value().coldEnoughToSnow(pos, generator.getSeaLevel());
+    }
+
+    @Override
+    public String biome(int x, int y, int z) {
+        return biomes.getBiome(new BlockPos(x, y, z)).unwrapKey().orElseThrow().identifier().toString();
+    }
+}

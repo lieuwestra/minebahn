@@ -1,0 +1,217 @@
+# Decisions
+
+Each entry gives the decision, its status, and the options that were weighed.
+**Accepted** means confirmed by the project owner. **Proposed** means still open to confirmation. Dates: all entries so far are from 2026-12-29.
+When a decision changes later, keep the old entry, mark it *Superseded*, and link the new one.
+
+| # | Question | Decision | Status |
+|---|----------|----------|--------|
+| D1 | Minecraft/Paper version | 26.3 only for now, latest dependencies, no backwards compatibility | Accepted |
+| D2 | Public API or server internals | Internals, isolated in one module | Accepted |
+| D3 | When road blocks are placed | During chunk generation, like any structure | Accepted |
+| D4 | Which villages are linked | Relative neighbourhood graph | Accepted; refined by D14 |
+| D5 | Far-apart villages | Maximum link length; villages out of range stay unconnected | Accepted; limit raised to 4000 by D17 |
+| D6 | Existing chunks | Never changed | Accepted |
+| D7 | Slopes and terrain | Follow the land, small cuts and fills; no bridges; tunnels later | Accepted |
+| D8 | Appearance | 3 wide, materials by biome, vanilla level of detail | Accepted |
+| D9 | Determinism and storage | Roads depend only on seed and generation settings; route storage is only a cache; each world keeps a copy of its settings | Accepted |
+| D10 | Extras in v1 | Docks only; signposts and lamps later | Accepted |
+| D11 | Water crossings | Up to 48 blocks wide: shallow ford. Wider: ferry dock on each side | Accepted |
+| D12 | Villages near the ocean | Within 128 blocks: road to a small dock on the shore | Accepted |
+| D13 | Jungle and swamp | Nothing is built there; roads stop at the edge and resume on the other side | Accepted |
+| D14 | Links per village | Up to three; a fourth only where dropping it would cut off villages or force a very long detour | Accepted |
+| D15 | Crossing roads | Never; each road stays on the land closest to its own link | Accepted |
+| D16 | Where roads join a village | At a street end facing the other village; roads that share one fork outside | Accepted |
+| D17 | Isolated villages and groups | Longer links across empty land, guided by failed village candidates | Accepted |
+| D18 | Frozen water | The road stops at the ice and resumes on the other side | Accepted |
+
+## D1: Target version
+
+**Decision:** 26.3 is the only supported Paper version for now. Use the latest version of every dependency. Never add code for older versions.
+
+The first decision was "26.3 and newer". The feasibility test showed that 26.4.1 changed internals we use, so one jar cannot run on both (see [FEASIBILITY.md](FEASIBILITY.md)). Moving to a newer version later takes only a small change, and then replaces 26.3.
+
+Versions on 2026-12-29:
+
+| Dependency | Version | Note |
+|---|---|---|
+| Paper 26.3 | build 278 | Stable; build target |
+| Java | 25 | Minimum for Paper 26.3 |
+| Gradle | 9.9.4 | |
+| paperweight-userdev | 2.0.0-beta.24 | Beta, but the line Paper's own example plugin uses |
+| run-paper | 3.2.0 | Starts a test server from Gradle |
+| JUnit | 6.1.3 | |
+
+## D2: Public API or server internals
+
+The planner must know where villages are and how high the ground is in land that *has not been generated yet*.
+
+| Option | For | Against |
+|---|---|---|
+| A. Public API only | Survives updates better | Village lookup returns one result at a time and can freeze the server. We found no general way to get the ground height of ungenerated land in a normal vanilla world. |
+| **B. Internals through `paperweight-userdev`** | Can ask the game's own generator both questions | Not supported or guaranteed by Paper; expect some work per Minecraft version |
+| C. Reimplement village placement and terrain noise | No dependency on internals | Large, and wrong as soon as a datapack changes generation |
+
+**Decision: B**, with all internals behind one small interface (`TerrainOracle`).
+
+## D3: When road blocks are placed
+
+| Option | For | Against |
+|---|---|---|
+| **A. During chunk generation** | Part of the world from the start; off the main thread; works with pregeneration tools | Planning must be fast or done ahead |
+| B. After the chunk loads | Simpler | Roads pop in; main thread cost; may overwrite player changes |
+| C. Admin command on a pregenerated area | Simplest | Not world generation |
+
+**Decision: A.** Roads behave like any other structure. If the world is created with structures turned off, there are no roads.
+
+A road cannot literally be one vanilla structure, because it can be far longer than the area a structure may cover. The plugin therefore adds its own step to chunk generation.
+
+## D4: Which villages are linked
+
+The world is practically endless, so each chunk must be able to work out its own roads from nearby villages alone.
+
+| Option | Result | Everything connected? | Decided locally? |
+|---|---|---|---|
+| A. Nearest N villages | Clusters, sometimes parallel roads | Not guaranteed | Yes |
+| B. Minimum spanning tree | Fewest roads, long detours | Yes | No |
+| **C. Relative neighbourhood graph** | Natural sparse network with some loops | Yes, until a length limit applies | Yes |
+| D. Delaunay triangulation | Dense web | Yes, until a length limit applies | Harder |
+
+**Decision: C.** Two villages are linked unless a third village is closer to both of them than they are to each other. D14 adds a limit per village.
+
+## D5: Far-apart villages
+
+**Decision:** links are at most about 2000 blocks long (configurable). *Superseded by D17: the limit is now 4000, and 2000 applies to a single ferry crossing.* Villages without a neighbour in range stay unconnected.
+
+**Consequence of D11:** a link within this limit may cross water by ferry. Nearby landmasses can therefore be joined by a pair of docks, while distant ones keep separate networks.
+
+## D6: Existing chunks
+
+**Decision:** roads appear only in newly generated chunks. If the plugin is added to an existing world, roads start at the edge of explored land. There will be no command to add roads to old chunks.
+
+## D7: Slopes and terrain
+
+| Option | Result |
+|---|---|
+| A. Only replace the surface block | Cheap, but bumpy and hard to ride |
+| **B. Gentle routes, smoothed slopes, small cuts and fills** | Looks intentional |
+| C. As B, plus tunnels | Much more work; possible later |
+
+**Decision: B.** The bridges in the original recommendation were rejected. Water is handled by D11.
+
+## D8: Appearance
+
+**Decision:** 3 blocks wide, slightly irregular edges, with a material mix per biome group.
+
+**The level of detail should roughly match vanilla.** Village streets and small vanilla structures are the reference: simple shapes, common blocks, a few variants, light randomness. No dense decoration. The same applies to docks.
+
+## D9: Determinism and storage
+
+**Decision:** roads are a pure function of the world seed and the generation settings, including datapacks. Planned routes may be stored on disk to save time, but deleting that cache must never change the result.
+
+Each world keeps a copy of its generation settings, taken on first use, so that editing the config does not break roads that are half explored. This copy is not part of the cache and must not be deleted with it. A plugin update that changes the planning algorithm can still cause mismatches at the edge of explored land, as a Minecraft terrain update does.
+
+## D10: Extras in v1
+
+**Decision:** docks (D11, D12) are the only additions beyond the road itself. Signposts and lamps are the first candidates for v2. Other ideas: tunnels, faster movement on roads, no monster spawning on roads, roads to other structures.
+
+## D11: Water crossings
+
+**Decision:** no bridges.
+
+| Crossing | Treatment |
+|---|---|
+| Up to 48 blocks wide | **Ford:** the bed is raised so the water is shallow enough to walk through |
+| Wider | **Ferry:** a small dock at both ends; nothing is built in between |
+
+Fords keep one block of water, so players can wade and the river still looks continuous. The width limit is configurable. It was first set to 24 blocks and raised to 48 after milestone 2, because 72 of 127 ferry crossings on three test maps were rivers of 25 to 48 blocks. See [PLANNING.md](PLANNING.md).
+
+The docks are scenery and landing places; players bring their own boat. The plugin does not move players.
+
+## D12: Villages near the ocean
+
+**Decision:** a village close to an ocean biome gets a road to a small dock on the shoreline, even when no link needs one. If a ferry link leaves from the same shore, both share one dock.
+
+"Close" means a reachable ocean shore within 128 blocks of the village edge (configurable).
+
+## D13: Jungle and swamp
+
+**Decision:** roads, fords and docks are never built in jungle or swamp biomes. A road that has to pass through stops at the biome edge and resumes where it leaves the biome. The part in between is still planned, so both ends line up, but no blocks are placed.
+
+- Default list: `jungle`, `sparse_jungle`, `bamboo_jungle`, `swamp`, `mangrove_swamp`. Configurable.
+- The route search prefers a reasonable detour over a gap.
+- Vanilla villages do not generate in these biomes. If a datapack adds one, it still counts for links, and its roads begin at the biome edge.
+
+## D14: Links per village
+
+**Decision:** the network is a graph with villages as nodes, and each village links to up to three others.
+
+The options were simulated on random maps with vanilla village spacing and the 2000-block limit: three kinds of map, five of each, about 1300 to 2200 villages per map. Ranges cover the averages of the three kinds. Terrain was not simulated.
+
+| Rule | Average links | Villages with more than 3 | Crossings per map | Extra separate networks per map |
+|---|---|---|---|---|
+| Link everything in range | 14 to 24 | nearly all | tens of thousands or more | 0 |
+| Each village picks its 3 nearest | 3.6 | 47 to 49% | 87 to 107 | 0.4 to 7 |
+| Only when both pick each other | 2.4 | 0 | 7 to 11 | 79 to 90 |
+| D4 without a limit | 2.5 to 2.7 | 6 to 9% | 0 | 0 |
+| D4, strictly 3 | 2.4 to 2.5 | 0 | 0 | 0.6 to 4 |
+| **D4, 3 with exception** | 2.4 to 2.6 | 2 to 3% | 0 | 0 |
+
+"Extra" means splits caused by the rule, not by villages being out of range.
+
+**Chosen rule:** the last row. Start from the D4 links. A village with more than three gives up links beyond its three shortest, but only if a detour of at most ten shorter links still joins the two villages. If there is no such detour, the fourth link stays. This never splits a network.
+
+A road to an ocean dock (D12) does not count as a link.
+
+## D15: Crossing roads
+
+**Decision:** roads between villages never cross.
+
+D4 links never cross when drawn as straight lines. Real roads bend around terrain, so they could still meet.
+
+**Method:** each link owns the land that is closer to its straight line than to any other link's line, and its road must stay on that land. Two roads then cannot cross, and no road has to know the route of another. The cost is less room for detours, especially close to a village, so some roads will be steeper or need a ferry. The feasibility test must show that routes still look natural; if not, revisit this method.
+
+A road to an ocean dock is planned after the links. If it reaches a village road, it joins it as a side road instead of crossing.
+
+## D16: Where roads join a village
+
+**Decision:** a road connects to the end of an existing village street, on the side facing the other village, so it continues the street. If street ends cannot be predicted, the road stops at the village edge.
+
+Each road gets its own street end where possible. If two roads must share one, they start as a single road and fork just outside the village. This is a small exception to the "own land" method in D15; the roads still do not cross.
+
+## D17: Isolated villages and groups
+
+**Problem:** where many village candidates in a row fail (unsuitable biome), villages can be out of range of each other. The idea was to treat failed candidates as nodes too.
+
+Simulated on random maps with patchy biomes, four maps per column. Real biome maps will differ, so read these as a comparison, not a forecast. Percentages are the share of villages in the largest connected network; the number after it is blocks of road per village.
+
+| Rule | 35% of cells have a village | 25% | 15% |
+|---|---|---|---|
+| Links up to 2000 (current, D5) | 62%, 715 | 47%, 711 | 37%, 707 |
+| Links up to 3000 | 97%, 751 | 82%, 722 | 38%, 710 |
+| **Links up to 4000** | 100%, 781 | 95%, 745 | 38%, 711 |
+| Links up to 6000 | 100%, 791 | 99.8%, 791 | 60%, 739 |
+| All candidates as nodes | 100%, 2142 | 100%, 2992 | 100%, 5013 |
+| Same, dead ends removed | 100%, 2136 | 100%, 2984 | 100%, 4999 |
+
+- Single isolated villages were rare (under 0.1%). Separate *groups* of villages are the real issue.
+- Candidates as nodes connect everything, but need 3 to 7 times as much road. Removing dead ends hardly helps, because the extra roads form loops rather than dead ends.
+- A longer limit adds little road. Under D4 a long link exists only when no village lies closer to both ends, so it can only appear across a real gap. Every link that exists today stays the same.
+
+**Decision:**
+1. Only real villages are nodes. The maximum link length is 4000 blocks instead of 2000 (changes D5).
+2. A link over 2000 blocks is routed through failed candidates on its own land. These waypoints give the road natural bends and split it into shorter pieces that can be planned separately. Candidates in water, jungle or swamp are skipped. A candidate that no link needs gets no road.
+3. A single ferry crossing stays limited to 2000 blocks, so distant landmasses remain separate as agreed in D5.
+
+**Cost:** each chunk must consider villages up to twice as far away, about four times as many cells. Results are cached; the feasibility test measures the effect.
+
+## D18: Frozen water
+
+**Decision:** where a river or ocean freezes over during generation, the road stops at the ice and resumes on the other side. No ford and no docks, because players can walk across. A village on a frozen ocean shore gets no dock.
+
+A crossing counts as frozen when at least 90% of it has ice. Otherwise D11 applies.
+
+## Alternatives to building this
+
+- **Existing mods** such as [Country Roads](https://github.com/ProfetGit/country-roads) and [RoadWeaver](https://www.curseforge.com/minecraft/mc-mods/roadweaver) do this, but need a mod loader and do not run on Paper. A short search found no Paper equivalent. Country Roads is "all rights reserved": useful for ideas, not code.
+- **A datapack** cannot plan a route between two distant villages, so it is not a realistic option.
