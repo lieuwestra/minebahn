@@ -4,7 +4,7 @@ plugins {
     id("xyz.jpenilla.run-paper") version "3.2.0"
 }
 
-group = "dev.villageroads"
+group = "dev.minebahn"
 version = "0.1.0-SNAPSHOT"
 
 repositories {

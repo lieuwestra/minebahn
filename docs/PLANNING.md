@@ -27,7 +27,7 @@ Bright green is jungle, dark olive green is swamp.
 **Seed 987654321**
 ![Road network for seed 987654321](maps/seed3.png)
 
-To draw another area, use `/roads map [radius]` in the game (around you) or the console (around 0 0). The image is saved in `plugins/VillageRoads/maps`.
+To draw another area, use `/roads map [radius]` in the game (around you) or the console (around 0 0). The image is saved in `plugins/Minebahn/maps`.
 
 ## Results over the three maps
 

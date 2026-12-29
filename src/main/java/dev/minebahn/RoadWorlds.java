@@ -1,10 +1,10 @@
-package dev.villageroads;
+package dev.minebahn;
 
-import dev.villageroads.build.RoadPopulator;
-import dev.villageroads.plan.NetworkPlanner;
-import dev.villageroads.plan.RoadIndex;
-import dev.villageroads.plan.Settings;
-import dev.villageroads.terrain.PaperTerrainOracle;
+import dev.minebahn.build.RoadPopulator;
+import dev.minebahn.plan.NetworkPlanner;
+import dev.minebahn.plan.RoadIndex;
+import dev.minebahn.plan.Settings;
+import dev.minebahn.terrain.PaperTerrainOracle;
 import org.bukkit.World;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;

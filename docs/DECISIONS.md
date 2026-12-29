@@ -24,6 +24,7 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D16 | Where roads join a village | At a street end facing the other village; roads that share one fork outside | Accepted |
 | D17 | Isolated villages and groups | Longer links across empty land, guided by failed village candidates | Accepted |
 | D18 | Frozen water | The road stops at the ice and resumes on the other side | Accepted |
+| D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Proposed |
 
 ## D1: Target version
 
@@ -210,6 +211,16 @@ Simulated on random maps with patchy biomes, four maps per column. Real biome ma
 **Decision:** where a river or ocean freezes over during generation, the road stops at the ice and resumes on the other side. No ford and no docks, because players can walk across. A village on a frozen ocean shore gets no dock.
 
 A crossing counts as frozen when at least 90% of it has ice. Otherwise D11 applies.
+
+## D19: Slopes and land beside the road
+
+**Proposed:** chosen while building milestone 4; open to change after seeing it in the game.
+
+- Heights go in steps of half a block. Gentle slopes use slabs, steep ones use stairs, so nobody has to jump.
+- Bumps of one block over a few blocks are ignored, and flat stretches use whole blocks, so slabs stay rare.
+- Land beside the road slopes up or down one block per block, over at most 6 blocks.
+- Hills are dug away to the sky up to 12 blocks deep. Under anything higher only the headroom is cleared.
+- Holes up to 6 blocks deep are filled. Over deeper ones, such as ravines and cave openings, the road becomes a plank deck. This is not a bridge over water, so it does not go against D11.
 
 ## Alternatives to building this
 

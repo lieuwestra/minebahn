@@ -1,4 +1,4 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
 import java.util.Set;
 

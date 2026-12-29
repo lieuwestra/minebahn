@@ -1,6 +1,6 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.terrain.TerrainOracle;
+import dev.minebahn.terrain.TerrainOracle;
 
 import java.util.ArrayList;
 import java.util.List;

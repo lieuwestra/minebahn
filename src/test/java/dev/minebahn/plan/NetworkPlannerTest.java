@@ -1,9 +1,9 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.Road.Kind;
-import dev.villageroads.plan.Road.Point;
-import dev.villageroads.plan.VillageGraph.Link;
-import dev.villageroads.plan.VillageGraph.Node;
+import dev.minebahn.plan.Road.Kind;
+import dev.minebahn.plan.Road.Point;
+import dev.minebahn.plan.VillageGraph.Link;
+import dev.minebahn.plan.VillageGraph.Node;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -188,7 +188,7 @@ class NetworkPlannerTest {
         int[] ground = new int[40];
         java.util.Arrays.fill(ground, 80);
         ground[20] = ground[21] = 28;
-        double[] y = Shaper.heights(Shaper.bridgePits(ground), new boolean[40]);
+        double[] y = heights(Shaper.bridgePits(ground), new boolean[40]);
         for (double height : y) assertEquals(80, height, 1e-9);
     }
 
@@ -196,7 +196,7 @@ class NetworkPlannerTest {
     void cliffsGetSteeperRoads() {
         int[] ground = new int[60];
         for (int i = 0; i < 60; i++) ground[i] = i < 30 ? 70 : 100;
-        double[] y = Shaper.heights(ground, new boolean[60]);
+        double[] y = heights(ground, new boolean[60]);
         double worst = 0;
         for (int i = 1; i < 60; i++) {
             assertTrue(Math.abs(y[i] - y[i - 1]) <= 4.0001);
@@ -210,8 +210,78 @@ class NetworkPlannerTest {
     void heightsRespectSlopeAndWater() {
         int[] ground = {70, 70, 80, 70, 70, 66, 62, 62, 62, 75, 75};
         boolean[] water = {false, false, false, false, false, false, true, true, true, false, false};
-        double[] y = Shaper.heights(ground, water);
+        double[] y = heights(ground, water);
         for (int i = 1; i < y.length; i++) assertTrue(Math.abs(y[i] - y[i - 1]) <= 4.0001);
         assertArrayEquals(new double[]{62, 62, 62}, new double[]{y[6], y[7], y[8]}, 1e-9);
+    }
+
+    private static double[] heights(int[] ground, boolean[] fixed) {
+        return Shaper.heights(java.util.Arrays.stream(ground).asDoubleStream().toArray(), fixed, lengths(ground.length));
+    }
+
+    private static double[] lengths(int n) {
+        double[] out = new double[n];
+        java.util.Arrays.fill(out, Shaper.SPACING);
+        return out;
+    }
+
+    /** Neighbouring heights may differ by a slab, or by stairs between two whole blocks. */
+    private static void assertWalkable(List<Integer> heights) {
+        for (int i = 1; i < heights.size(); i++) {
+            int a = heights.get(i - 1), b = heights.get(i), step = Math.abs(a - b);
+            assertTrue(step <= 1 || step == 2 && a % 2 == 0, "from " + a + " to " + b);
+        }
+    }
+
+    @Test
+    void everyRoadIsWalkable() {
+        for (long seed = 1; seed <= 4; seed++) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), Settings.DEFAULT);
+            links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).forEach(r -> assertWalkable(r.heights().all()));
+            planner.villagesIn(-SIZE, -SIZE, SIZE, SIZE).forEach(v -> planner.dockRoad(v).ifPresent(r -> assertWalkable(r.heights().all())));
+        }
+    }
+
+    @Test
+    void smallBumpsAreIgnoredAndHillsAreFollowed() {
+        double[] y = new double[40];
+        java.util.Arrays.fill(y, 70);
+        y[10] = 71;
+        for (int i = 20; i < 40; i++) y[i] = Math.min(80, 70 + (i - 19));
+        Heights heights = Heights.fit(y, new boolean[40], lengths(40));
+        assertWalkable(heights.all());
+        assertEquals(140, heights.at(10, 1));
+        assertEquals(160, heights.at(35, 0.5));
+    }
+
+    @Test
+    void steepLandGetsStairsThatStartAndEndOnWholeBlocks() {
+        double[] y = new double[30];
+        for (int i = 0; i < 30; i++) y[i] = 70 + 4 * Math.clamp(i - 10, 0, 8);
+        Heights heights = Heights.fit(y, new boolean[30], lengths(30));
+        assertWalkable(heights.all());
+        assertEquals(140, heights.at(1, 0));
+        assertEquals(204, heights.at(29, 1));
+    }
+
+    @Test
+    void sideRoadsStartAtTheHeightOfTheRoadTheyLeave() {
+        int joined = 0;
+        for (long seed = 1; seed <= 6; seed++) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), Settings.DEFAULT);
+            for (Node v : planner.villagesIn(-1500, -SIZE, 1500, SIZE)) {
+                Optional<Road> dock = planner.dockRoad(v);
+                if (dock.isEmpty()) continue;
+                Point start = dock.get().points().getFirst();
+                for (Link link : planner.links(v)) {
+                    Integer other = planner.road(link).map(r -> r.heightNear(start.x(), start.z(), 0.01)).orElse(null);
+                    if (other != null) {
+                        joined++;
+                        assertEquals(other / 2.0, start.y(), 0.51);
+                    }
+                }
+            }
+        }
+        assertTrue(joined > 0);
     }
 }

@@ -1,7 +1,7 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.VillageGraph.Link;
-import dev.villageroads.plan.VillageGraph.Node;
+import dev.minebahn.plan.VillageGraph.Link;
+import dev.minebahn.plan.VillageGraph.Node;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

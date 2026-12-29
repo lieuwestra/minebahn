@@ -1,6 +1,6 @@
-name: VillageRoads
+name: Minebahn
 version: '0.1.0-SNAPSHOT'
-main: dev.villageroads.VillageRoads
+main: dev.minebahn.Minebahn
 api-version: '26.3'
 load: STARTUP
 description: Connects villages with roads during world generation.
@@ -8,8 +8,8 @@ commands:
   roads:
     description: Shows the planned road network.
     usage: /<command> map [radius]
-    permission: villageroads.admin
+    permission: minebahn.admin
 permissions:
-  villageroads.admin:
+  minebahn.admin:
     description: Allows the /roads command.
     default: op

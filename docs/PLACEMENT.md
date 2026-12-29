@@ -47,12 +47,12 @@ Repeated runs vary by a few seconds, so treat these as rough. Three changes were
 
 ## How to try it
 
-1. Run `./gradlew assemble` and copy `build/libs/village-roads-0.1.0-SNAPSHOT.jar` to the `plugins` folder of a Paper 26.3 server.
-2. Start with a **new world**. If it is not called `world`, start once, add its name to `plugins/VillageRoads/config.yml`, and create the world again.
+1. Run `./gradlew assemble` and copy `build/libs/minebahn-0.1.0-SNAPSHOT.jar` to the `plugins` folder of a Paper 26.3 server.
+2. Start with a **new world**. If it is not called `world`, start once, add its name to `plugins/Minebahn/config.yml`, and create the world again.
 3. Use `/roads map` to find roads near you.
 
 ## Left for later milestones
 
-- Slopes, cuts, fills, decks over pits and materials per biome (milestone 4). Until then roads can be bumpy.
+- Slopes, cuts, fills, decks over pits and materials per biome: done in milestone 4, see [ROADS.md](ROADS.md).
 - Fords and docks (milestone 5). Until then roads stop at the water.
 - Saving the settings with the world, and limiting memory use on long explorations (milestone 6). Until then, updating the plugin can shift roads at the edge of explored land.

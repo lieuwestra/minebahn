@@ -1,11 +1,12 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.Road.Dock;
-import dev.villageroads.plan.Road.Kind;
-import dev.villageroads.plan.Road.Point;
-import dev.villageroads.plan.RouteSearch.Area;
-import dev.villageroads.terrain.TerrainOracle;
-import dev.villageroads.terrain.TerrainOracle.Column;
+import dev.minebahn.plan.Road.Dock;
+import dev.minebahn.plan.Road.Kind;
+import dev.minebahn.plan.Road.Point;
+import dev.minebahn.plan.RouteSearch.Area;
+import dev.minebahn.terrain.TerrainOracle;
+import dev.minebahn.terrain.TerrainOracle.Column;
+import dev.minebahn.terrain.TerrainOracle.Village;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,6 +35,12 @@ final class Shaper {
     /** A hole counts as a pit when it is at least this much deeper than the land within {@link #PIT_REACH} points. */
     private static final int PIT_DEPTH = 8;
     private static final int PIT_REACH = 5;
+
+    /** Closer than this to a road it branches off from, a road has the same height as that road. */
+    private static final double BESIDE = 5;
+
+    /** The land is reshaped up to this far from a village. */
+    private static final int SHAPED = 24;
 
     private Shaper() {}
 
@@ -76,29 +83,57 @@ final class Shaper {
         return out;
     }
 
-    /** @return the finished points, or null if the line contains a ferry crossing that is too long */
-    static List<Point> build(List<double[]> line, TerrainOracle oracle, Settings settings) {
+    record Line(List<Point> points, Heights heights) {}
+
+    /**
+     * @param villages the villages this road serves; the game reshapes the land around their houses
+     * @param joined roads this one branches off from; close to them it stays at their height
+     * @return the finished line, or null if it contains a ferry crossing that is too long
+     */
+    static Line build(List<double[]> line, TerrainOracle oracle, Settings settings, List<Road> joined, List<Village> villages) {
         int n = line.size();
         int[] ground = new int[n];
         boolean[] water = new boolean[n], ice = new boolean[n], excluded = new boolean[n];
+        double[] length = new double[n];
         for (int i = 0; i < n; i++) {
             int x = (int) Math.floor(line.get(i)[0]), z = (int) Math.floor(line.get(i)[1]);
-            Column column = oracle.column(x, z);
+            Column column = villages.stream().filter(v -> v.bounds().near(x, z, SHAPED)).findFirst()
+                .map(v -> oracle.column(x, z, v)).orElseGet(() -> oracle.column(x, z));
             ground[i] = column.surfaceY();
             water[i] = column.water();
             ice[i] = water[i] && oracle.freezes(x, column.surfaceY(), z);
             excluded[i] = settings.excludedBiomes().contains(oracle.biome(x, column.surfaceY(), z));
+            if (i > 0) {
+                double dx = line.get(i)[0] - line.get(i - 1)[0], dz = line.get(i)[1] - line.get(i - 1)[1];
+                length[i] = Math.sqrt(dx * dx + dz * dz);
+            }
         }
         Kind[] kinds = kinds(water, ice, excluded, settings);
         if (kinds == null) {
             return null;
         }
-        double[] y = heights(bridgePits(ground), water);
+        int[] land = bridgePits(ground);
+        double[] wish = new double[n];
+        boolean[] fixed = water.clone();
+        for (int i = 0; i < n; i++) {
+            wish[i] = land[i];
+            for (Road road : joined) {
+                Integer height = road.heightNear(line.get(i)[0], line.get(i)[1], BESIDE);
+                if (height != null) {
+                    wish[i] = height / 2.0;
+                    fixed[i] = true;
+                }
+            }
+        }
+        // Meet the village street, or the place where another road was joined, exactly.
+        fixed[0] = fixed[n - 1] = true;
+        Heights heights = Heights.fit(heights(wish, fixed, length), fixed, length);
         List<Point> points = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            points.add(new Point(line.get(i)[0], line.get(i)[1], ground[i], y[i], kinds[i]));
+            double y = n == 1 ? wish[0] : (i == 0 ? heights.at(1, 0) : heights.at(i, 1)) / 2.0;
+            points.add(new Point(line.get(i)[0], line.get(i)[1], ground[i], y, kinds[i]));
         }
-        return points;
+        return new Line(points, heights);
     }
 
     static Kind[] kinds(boolean[] water, boolean[] ice, boolean[] excluded, Settings settings) {
@@ -161,39 +196,43 @@ final class Shaper {
         return out;
     }
 
-    /** Planned heights: gentle where possible, stairs around places that would need a deep cut or fill. */
-    static double[] heights(int[] ground, boolean[] water) {
+    /**
+     * Wished heights: gentle where possible, stairs around places that would need a deep cut or fill.
+     *
+     * @param fixed  points that must keep their height, such as water
+     * @param length distance between a point and the one before it
+     */
+    static double[] heights(double[] ground, boolean[] fixed, double[] length) {
         int n = ground.length;
-        double[] rise = new double[n];
-        Arrays.fill(rise, MAX_SLOPE * SPACING);
-        double[] y = heights(ground, water, rise);
+        double[] slope = new double[n];
+        for (int i = 0; i < n; i++) {
+            // Beside another road, its slope is followed.
+            slope[i] = i > 0 && fixed[i] && fixed[i - 1] ? STAIR_SLOPE : MAX_SLOPE;
+        }
+        double[] y = follow(ground, fixed, length, slope);
         for (int i = 0; i < n; i++) {
             double off = Math.abs(y[i] - ground[i]);
             if (off > DEEP) {
                 int around = (int) (off / (MAX_SLOPE * SPACING)) + 1;
-                Arrays.fill(rise, Math.max(0, i - around), Math.min(n, i + around + 1), STAIR_SLOPE * SPACING);
+                Arrays.fill(slope, Math.max(0, i - around), Math.min(n, i + around + 1), STAIR_SLOPE);
             }
         }
-        return heights(ground, water, rise);
+        return follow(ground, fixed, length, slope);
     }
 
-    /**
-     * Halfway between the lowest and highest line that respect the maximum slope, held at the surface on water.
-     *
-     * @param rise highest allowed difference between a point and the one before it
-     */
-    private static double[] heights(int[] ground, boolean[] water, double[] rise) {
+    /** Halfway between the lowest and highest line that respect the maximum slope, except at fixed points. */
+    private static double[] follow(double[] ground, boolean[] fixed, double[] length, double[] slope) {
         int n = ground.length;
         double[] high = new double[n], low = new double[n], min = new double[n], max = new double[n];
         for (int i = 0; i < n; i++) {
             high[i] = low[i] = ground[i];
-            min[i] = water[i] ? ground[i] : Double.NEGATIVE_INFINITY;
-            max[i] = water[i] ? ground[i] : Double.POSITIVE_INFINITY;
+            min[i] = fixed[i] ? ground[i] : Double.NEGATIVE_INFINITY;
+            max[i] = fixed[i] ? ground[i] : Double.POSITIVE_INFINITY;
         }
         for (int pass = 0; pass < 2; pass++) {
             for (int k = 1; k < n; k++) {
                 int i = pass == 0 ? k : n - 1 - k, before = pass == 0 ? i - 1 : i + 1;
-                double step = rise[Math.max(i, before)];
+                double step = slope[Math.max(i, before)] * length[Math.max(i, before)];
                 high[i] = Math.max(high[i], high[before] - step);
                 low[i] = Math.min(low[i], low[before] + step);
                 min[i] = Math.max(min[i], min[before] - step);

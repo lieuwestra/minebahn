@@ -1,6 +1,6 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.VillageGraph.Node;
+import dev.minebahn.plan.VillageGraph.Node;
 
 import java.util.ArrayList;
 import java.util.Collection;

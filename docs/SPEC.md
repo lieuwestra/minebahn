@@ -1,4 +1,4 @@
-# Specification: village road network for Paper
+# Minebahn: specification
 
 Status: agreed on 2026-12-29. Values marked *proposed* are starting points to tune. References such as (D4) point to [DECISIONS.md](DECISIONS.md).
 
@@ -43,8 +43,8 @@ Not included:
 3. **Plan the route.** Run an A* search on a grid of 48 blocks, then in detail on 16 blocks near that result, using predicted ground height and biome. Slope, water, excluded biomes and closeness to structures cost extra. The search stays on the land owned by its link, so roads never cross (D15), and within a maximum distance of the straight line, so a chunk knows which links could reach it.
 4. **Add village docks.** For a village near the ocean, plan a short road to the best nearby shore point (D12). It joins a village road rather than crossing it.
 5. **Divide the route into sections** (see below).
-6. **Shape the road.** Smooth the line, then its height.
-7. **Place blocks.** For each new chunk, look up the sections crossing it and place only the blocks inside that chunk. Follow the real blocks where they differ slightly from the prediction, such as at cave openings and small ponds.
+6. **Shape the road.** Smooth the line, then choose its height in steps of half a block (D19). The height starts and ends at the village street, and a side road starts at the height of the road it leaves. Near a village, the prediction includes how the game reshapes the land around houses.
+7. **Place blocks.** For each new chunk, look up the sections crossing it and place only the blocks inside that chunk. The height always comes from the plan, so chunks fit together; the real blocks only decide how much to dig, fill or deck over.
 
 Links are always planned from the same end, so the result does not depend on which village was found first. Routes near players are planned ahead; if a chunk needs one that is not ready, its generation thread waits for it.
 
@@ -104,9 +104,11 @@ water:
 road:
   width: 3
   materials:                 # biome group -> weighted blocks
-    default: { dirt_path: 7, coarse_dirt: 2, gravel: 1 }
-    desert:  { smooth_sandstone: 6, sandstone: 3, cut_sandstone: 1 }
-    snowy:   { gravel: 5, packed_mud: 3, cobblestone: 2 }
+    default:  { dirt_path: 7, coarse_dirt: 2, gravel: 1 }   # also taiga and savanna
+    sand:     { smooth_sandstone: 7, sandstone: 2, cut_sandstone: 1 }
+    badlands: { smooth_red_sandstone: 7, red_sandstone: 2, cut_red_sandstone: 1 }
+    snowy:    { gravel: 7, packed_mud: 2, cobblestone: 1 }
+    rocky:    { gravel: 7, cobblestone: 2, stone: 1 }
 ```
 
 ## Draft commands
@@ -126,6 +128,6 @@ The main risks were tested in milestone 1 and the approach works. Results, measu
 1. **Feasibility:** done on 2026-12-29.
 2. **Planning:** done on 2026-12-29. Maps and results are in [PLANNING.md](PLANNING.md).
 3. **Basic roads:** done on 2026-12-29. Images and checks are in [PLACEMENT.md](PLACEMENT.md).
-4. **Good roads:** slopes, cuts, fills, biome materials, village joins.
+4. **Good roads:** done on 2026-12-29. Pictures and checks are in [ROADS.md](ROADS.md).
 5. **Water:** fords, ferry docks, ocean village docks.
 6. **Release:** cache, per-world settings, config, commands, performance check with pregeneration.

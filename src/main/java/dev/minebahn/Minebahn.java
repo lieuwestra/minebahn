@@ -1,6 +1,6 @@
-package dev.villageroads;
+package dev.minebahn;
 
-import dev.villageroads.probe.FeasibilityProbe;
+import dev.minebahn.probe.FeasibilityProbe;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.ServerLoadEvent;
@@ -9,7 +9,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.HashSet;
 import java.util.Set;
 
-public final class VillageRoads extends JavaPlugin implements Listener {
+public final class Minebahn extends JavaPlugin implements Listener {
 
     private RoadWorlds worlds;
 
@@ -17,7 +17,7 @@ public final class VillageRoads extends JavaPlugin implements Listener {
     public void onEnable() {
         saveDefaultConfig();
         Set<String> names = new HashSet<>(getConfig().getStringList("worlds"));
-        if (System.getProperty("villageroads.probe") != null) {
+        if (System.getProperty("minebahn.probe") != null) {
             names.addAll(FeasibilityProbe.ROAD_WORLDS);
         }
         worlds = new RoadWorlds(this, names);
@@ -27,7 +27,7 @@ public final class VillageRoads extends JavaPlugin implements Listener {
         getCommand("roads").setExecutor(roads);
         getCommand("roads").setTabCompleter(roads);
 
-        String parts = System.getProperty("villageroads.probe");
+        String parts = System.getProperty("minebahn.probe");
         if (parts == null) {
             return;
         }

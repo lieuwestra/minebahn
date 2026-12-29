@@ -1,15 +1,15 @@
-package dev.villageroads.map;
+package dev.minebahn.map;
 
-import dev.villageroads.plan.NetworkPlanner;
-import dev.villageroads.plan.Road;
-import dev.villageroads.plan.Road.Dock;
-import dev.villageroads.plan.Road.Kind;
-import dev.villageroads.plan.Road.Point;
-import dev.villageroads.plan.Settings;
-import dev.villageroads.plan.VillageGraph.Link;
-import dev.villageroads.plan.VillageGraph.Node;
-import dev.villageroads.terrain.TerrainOracle;
-import dev.villageroads.terrain.TerrainOracle.Box;
+import dev.minebahn.plan.NetworkPlanner;
+import dev.minebahn.plan.Road;
+import dev.minebahn.plan.Road.Dock;
+import dev.minebahn.plan.Road.Kind;
+import dev.minebahn.plan.Road.Point;
+import dev.minebahn.plan.Settings;
+import dev.minebahn.plan.VillageGraph.Link;
+import dev.minebahn.plan.VillageGraph.Node;
+import dev.minebahn.terrain.TerrainOracle;
+import dev.minebahn.terrain.TerrainOracle.Box;
 
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -101,6 +101,24 @@ public final class RoadMap {
                 detour += points.size() * 4 / road.link().length();
             }
         }
+        int[] fills = new int[5], cuts = new int[5];
+        long half = 0, stairs = 0, heights = 0;
+        for (Road road : roads) {
+            for (int i = 1; i < road.points().size(); i++) {
+                Point p = road.points().get(i);
+                if (p.kind() != Kind.ROAD || road.points().get(i - 1).kind() != Kind.ROAD) continue;
+                double off = p.y() - p.ground();
+                (off < 0 ? cuts : fills)[Math.abs(off) <= 1 ? 0 : Math.abs(off) <= 3 ? 1 : Math.abs(off) <= 6 ? 2 : Math.abs(off) <= 12 ? 3 : 4]++;
+                for (int k = 0; k < 4; k++) {
+                    int h = road.heights().at(i, (k + 0.5) / 4);
+                    heights++;
+                    if (h % 2 != 0) half++;
+                    if (k > 0 && Math.abs(h - road.heights().at(i, (k - 0.5) / 4)) == 2) stairs++;
+                }
+            }
+        }
+        out.add("points cut up to 1 | 3 | 6 | 12 | more: %s, filled: %s; on slabs %.1f%%, stairs %.1f%%".formatted(Arrays.toString(cuts), Arrays.toString(fills),
+            100.0 * half / Math.max(1, heights), 100.0 * stairs / Math.max(1, heights)));
         out.add("crossings %d, points inside a village building or street %d of %d, points on stairs %d, cut or fill over 10: %d".formatted(crossings, inHouse, all, steep, deep));
         double[] sorted = work.stream().mapToDouble(Math::abs).sorted().toArray();
         if (sorted.length > 0) {

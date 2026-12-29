@@ -1,19 +1,19 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.Road.Dock;
-import dev.villageroads.plan.Road.Kind;
-import dev.villageroads.plan.Road.Point;
-import dev.villageroads.plan.RouteSearch.Area;
-import dev.villageroads.plan.RouteSearch.Ground;
-import dev.villageroads.plan.VillageGraph.Link;
-import dev.villageroads.plan.VillageGraph.Node;
-import dev.villageroads.terrain.TerrainOracle;
-import dev.villageroads.terrain.TerrainOracle.Box;
-import dev.villageroads.terrain.TerrainOracle.Cell;
-import dev.villageroads.terrain.TerrainOracle.Column;
-import dev.villageroads.terrain.TerrainOracle.Pos;
-import dev.villageroads.terrain.TerrainOracle.StreetEnd;
-import dev.villageroads.terrain.TerrainOracle.Village;
+import dev.minebahn.plan.Road.Dock;
+import dev.minebahn.plan.Road.Kind;
+import dev.minebahn.plan.Road.Point;
+import dev.minebahn.plan.RouteSearch.Area;
+import dev.minebahn.plan.RouteSearch.Ground;
+import dev.minebahn.plan.VillageGraph.Link;
+import dev.minebahn.plan.VillageGraph.Node;
+import dev.minebahn.terrain.TerrainOracle;
+import dev.minebahn.terrain.TerrainOracle.Box;
+import dev.minebahn.terrain.TerrainOracle.Cell;
+import dev.minebahn.terrain.TerrainOracle.Column;
+import dev.minebahn.terrain.TerrainOracle.Pos;
+import dev.minebahn.terrain.TerrainOracle.StreetEnd;
+import dev.minebahn.terrain.TerrainOracle.Village;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -214,12 +214,14 @@ public final class NetworkPlanner {
         if (forkB != null) {
             smooth = afterLastMeeting(smooth.reversed(), List.of(forkB)).reversed();
         }
-        List<Point> points = Shaper.build(smooth, oracle, settings);
-        if (points == null) {
+        List<Road> joined = java.util.stream.Stream.of(forkA, forkB).filter(java.util.Objects::nonNull).toList();
+        Shaper.Line shaped = Shaper.build(smooth, oracle, settings, joined,
+            List.of(layouts.get(link.a()), layouts.get(link.b())));
+        if (shaped == null) {
             note("failed: ferry crossing too long");
             return Optional.empty();
         }
-        return Optional.of(new Road(link, null, points, Shaper.docks(points)));
+        return Optional.of(new Road(link, null, shaped.points(), Shaper.docks(shaped.points()), shaped.heights()));
     }
 
     /** Looks structures up in tiles, so only places a road might really go to cost time. */
@@ -575,8 +577,8 @@ public final class NetworkPlanner {
             note("village dock: no usable shore");
             return Optional.empty();
         }
-        List<Point> points = Shaper.build(smooth.subList(0, shore), oracle, settings);
-        if (points == null || points.getLast().kind() != Kind.ROAD) {
+        Shaper.Line shaped = Shaper.build(smooth.subList(0, shore), oracle, settings, own, List.of(layout));
+        if (shaped == null || shaped.points().getLast().kind() != Kind.ROAD) {
             note("village dock: no usable shore");
             return Optional.empty();
         }
@@ -587,7 +589,8 @@ public final class NetworkPlanner {
         }
         double dx = water[0] - land[0], dz = water[1] - land[1], length = Math.sqrt(dx * dx + dz * dz);
         note("village dock: built");
-        return Optional.of(new Road(null, village, points, List.of(new Dock(land[0], land[1], dx / length, dz / length))));
+        return Optional.of(new Road(null, village, shaped.points(),
+            List.of(new Dock(land[0], land[1], dx / length, dz / length)), shaped.heights()));
     }
 
     private boolean oceanWithin(Node village, int radius) {

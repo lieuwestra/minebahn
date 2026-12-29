@@ -1,4 +1,4 @@
-package dev.villageroads.terrain;
+package dev.minebahn.terrain;
 
 import java.util.List;
 import java.util.Optional;
@@ -55,6 +55,11 @@ public interface TerrainOracle {
     List<Box> obstacles(int minX, int minZ, int maxX, int maxZ);
 
     Column column(int x, int z);
+
+    /** Like {@link #column(int, int)}, including how the game reshapes the land around the buildings of this village. */
+    default Column column(int x, int z, Village village) {
+        return column(x, z);
+    }
 
     /** Whether water at this place gets a layer of ice during generation. */
     boolean freezes(int x, int y, int z);

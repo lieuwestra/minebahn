@@ -1,14 +1,14 @@
-package dev.villageroads.probe;
+package dev.minebahn.probe;
 
-import dev.villageroads.map.RoadMap;
-import dev.villageroads.plan.NetworkPlanner;
-import dev.villageroads.plan.Road;
-import dev.villageroads.plan.Settings;
-import dev.villageroads.terrain.PaperTerrainOracle;
-import dev.villageroads.terrain.TerrainOracle.Cell;
-import dev.villageroads.terrain.TerrainOracle.Column;
-import dev.villageroads.terrain.TerrainOracle.Pos;
-import dev.villageroads.terrain.TerrainOracle.Village;
+import dev.minebahn.map.RoadMap;
+import dev.minebahn.plan.NetworkPlanner;
+import dev.minebahn.plan.Road;
+import dev.minebahn.plan.Settings;
+import dev.minebahn.terrain.PaperTerrainOracle;
+import dev.minebahn.terrain.TerrainOracle.Cell;
+import dev.minebahn.terrain.TerrainOracle.Column;
+import dev.minebahn.terrain.TerrainOracle.Pos;
+import dev.minebahn.terrain.TerrainOracle.Village;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 
 /**
  * Milestone 1 feasibility test. Compares predictions with what the server really generates.
- * Started with {@code -Dvillageroads.probe=villages,terrain,network,timing,populator}; stops the server when done.
+ * Started with {@code -Dminebahn.probe=villages,terrain,network,timing,populator}; stops the server when done.
  */
 public final class FeasibilityProbe implements Listener {
 
@@ -152,7 +152,7 @@ public final class FeasibilityProbe implements Listener {
     // ---- are predicted villages real, and are the layouts identical? --------------------------
 
     private void villages() throws Exception {
-        int r = Integer.getInteger("villageroads.radius", 10);
+        int r = Integer.getInteger("minebahn.radius", 10);
         ServerLevel level = ((CraftWorld) world).getHandle();
         var registry = level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
         List<Cell> cells = new ArrayList<>();
@@ -277,7 +277,7 @@ public final class FeasibilityProbe implements Listener {
         return "open";
     }
 
-    private static boolean ground(Material m) {
+    static boolean ground(Material m) {
         String n = m.name();
         return m.isSolid() && !Tag.LOGS.isTagged(m) && !Tag.LEAVES.isTagged(m) && !Tag.ICE.isTagged(m)
             && !n.contains("MUSHROOM") && !n.contains("BAMBOO") && !n.contains("MANGROVE_ROOTS") && !n.contains("CACTUS")
@@ -287,7 +287,7 @@ public final class FeasibilityProbe implements Listener {
     // ---- the real planner: checks on every road, and a map image ---------------------------------
 
     private void network() throws Exception {
-        int radius = Integer.getInteger("villageroads.map", 3000);
+        int radius = Integer.getInteger("minebahn.map", 3000);
         NetworkPlanner planner = new NetworkPlanner(oracle, Settings.DEFAULT);
         long t = System.nanoTime();
         List<Road> roads = RoadMap.plan(planner, 0, 0, radius, pool);
@@ -329,19 +329,22 @@ public final class FeasibilityProbe implements Listener {
     // ---- the same land with and without roads --------------------------------------------------------
 
     private void roads() throws Exception {
-        int size = Integer.getInteger("villageroads.size", 24);
+        int size = Integer.getInteger("minebahn.size", 24);
+        String site = System.getProperty("minebahn.site", "links");
         NetworkPlanner planner = new NetworkPlanner(oracle, Settings.DEFAULT);
-        var village = planner.villagesIn(-3000, -3000, 3000, 3000).stream()
-            .max(java.util.Comparator.comparingInt((dev.villageroads.plan.VillageGraph.Node v) -> planner.links(v).size()).thenComparing(v -> v)).orElseThrow();
-        int x0 = (village.x() >> 4) - size / 2, z0 = (village.z() >> 4) - size / 2;
+        int[] middle = site(planner, site);
+        int x0 = (middle[0] >> 4) - size / 2, z0 = (middle[1] >> 4) - size / 2;
         List<Road> near = planner.roadsNear(x0 * 16, z0 * 16, size * 16, 16);
-        say("roads: around village %s, %d roads nearby", village, near.size());
+        say("roads: site %s at %d %d, %d roads nearby", site, middle[0], middle[1], near.size());
 
         World without = onMain(() -> new WorldCreator("probe_without").seed(world.getSeed()).createWorld());
         World with = onMain(() -> new WorldCreator("probe_with").seed(world.getSeed()).createWorld());
         World reverse = onMain(() -> new WorldCreator("probe_reverse").seed(world.getSeed()).createWorld());
         if (size >= 24) generate(without, 3000, 3000, 14);  // warm up, only matters for timing
-        double a = generate(without, x0, z0, size), b = generate(with, x0, z0, size);
+        // Small runs only check blocks, so the first two worlds can generate at the same time.
+        Future<Double> early = size >= 24 ? null : pool.submit(() -> generate(without, x0, z0, size));
+        double a = early == null ? generate(without, x0, z0, size) : 0, b = generate(with, x0, z0, size);
+        if (early != null) a = early.get();
         long t = System.nanoTime();
         List<CompletableFuture<?>> all = new ArrayList<>();
         for (int x = size - 1; x >= 0; x--) for (int z = size - 1; z >= 0; z--) all.add(reverse.getChunkAtAsync(x0 + x, z0 + z, true));
@@ -349,74 +352,58 @@ public final class FeasibilityProbe implements Listener {
         say("roads: %d chunks; without roads %.1f s, with roads and nothing planned yet %.1f s, in reverse order %.1f s",
             size * size, a, b, (System.nanoTime() - t) / 1e9);
 
-        var plains = snapshots(without, x0, z0, size);
-        var withs = snapshots(with, x0, z0, size);
-        var reverses = snapshots(reverse, x0, z0, size);
-        Set<Long> centre = new java.util.HashSet<>();
-        Map<Long, Road.Point> middle = new HashMap<>();
-        for (Road road : near) for (int i = 1; i < road.points().size(); i++) {
-            Road.Point p = road.points().get(i - 1), q = road.points().get(i);
-            if (p.kind() != Road.Kind.ROAD || q.kind() != Road.Kind.ROAD) continue;
-            for (int k = 0; k < 8; k++) {
-                int x = (int) Math.floor(p.x() + (q.x() - p.x()) * k / 8), z = (int) Math.floor(p.z() + (q.z() - p.z()) * k / 8);
-                if (centre.add(key(x, z))) middle.put(key(x, z), p);
-            }
-        }
-        Set<Long> beside = new java.util.HashSet<>();
-        for (long c : centre) for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) beside.add(key((int) (c >> 32) + dx, (int) c + dz));
-        List<dev.villageroads.terrain.TerrainOracle.Box> houses = near.stream().flatMap(o -> o.link() == null ? java.util.stream.Stream.of(o.village()) : java.util.stream.Stream.of(o.link().a(), o.link().b()))
-            .distinct().flatMap(v -> planner.layout(v).pieces().stream()).toList();
-        Set<Material> paving = Set.of(Material.DIRT_PATH, Material.COARSE_DIRT, Material.GRAVEL);
-        int expected = 0, paved = 0, border = 0, borderPaved = 0, inHouse = 0, inExcluded = 0, differs = 0, columns = 0, blocked = 0, drained = 0, floating = 0, floatingBefore = 0, jumps = 0;
-        Map<String, Integer> missing = new TreeMap<>(), blockers = new TreeMap<>();
-        int scale = 3;
-        var image = new java.awt.image.BufferedImage(size * 16 * scale, size * 16 * scale, java.awt.image.BufferedImage.TYPE_INT_RGB);
-        for (int cx = 0; cx < size; cx++) for (int cz = 0; cz < size; cz++) {
-            ChunkSnapshot plain = plains.get(cx * size + cz).get(), road = withs.get(cx * size + cz).get(), back = reverses.get(cx * size + cz).get();
-            boolean inner = cx > 0 && cz > 0 && cx < size - 1 && cz < size - 1;
-            for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
-                int bx = (x0 + cx) * 16 + x, bz = (z0 + cz) * 16 + z;
-                paint(image, road, x, z, cx * 16 + x, cz * 16 + z, scale);
-                if (!inner) continue;
-                int y = land(road, x, z), yPlain = land(plain, x, z);
-                boolean isPaved = beside.contains(key(bx, bz)) && paving.contains(road.getBlockType(x, y, z)) && !plain.getBlockType(x, y, z).equals(road.getBlockType(x, y, z));
-                boolean alsoBack = y == land(back, x, z) && road.getBlockType(x, y, z) == back.getBlockType(x, y, z);
-                if (isPaved && !alsoBack) {
-                    differs++;
-                    int yb = land(back, x, z);
-                    say("roads: differs at %d %d: %s at %d, reverse %s at %d, without roads %s at %d; above: %s / %s / %s; in the middle %s", bx, bz, road.getBlockType(x, y, z), y,
-                        back.getBlockType(x, yb, z), yb, plain.getBlockType(x, yPlain, z), yPlain, road.getBlockType(x, y + 1, z), back.getBlockType(x, yb + 1, z), plain.getBlockType(x, yPlain + 1, z), centre.contains(key(bx, bz)));
-                }
-                if (beside.contains(key(bx, bz)) && isWater(plain, x, yPlain + 1, z) && !isWater(road, x, yPlain + 1, z)) drained++;
-                if (isPaved) {
-                    columns++;
-                    if (houses.stream().anyMatch(h -> h.near(bx + 0.5, bz + 0.5, -0.01))) inHouse++;
-                    if (Settings.DEFAULT.excludedBiomes().contains(oracle.biome(bx, y, bz))) inExcluded++;
-                    for (int h = 1; h <= 4; h++) if (!road.getBlockType(x, y + h, z).isAir()) { blocked++; blockers.merge(road.getBlockType(x, y + h, z).name(), 1, Integer::sum); break; }
-                }
-                Road.Point p = middle.get(key(bx, bz));
-                if (p != null) {
-                    boolean edge = x == 0 || z == 0 || x == 15 || z == 15;
-                    boolean ok = paving.contains(road.getBlockType(x, y, z));
-                    expected++;
-                    if (!ok) say("roads: not paved at %d %d, in a village piece: %s", bx, bz, houses.stream().anyMatch(h -> h.near(bx + 0.5, bz + 0.5, 0)));
-                    if (ok) paved++; else missing.merge(road.getBlockType(x, y, z) + (y < p.y() - 6 ? " in pit" : "") + (road.getBlockType(x, y + 1, z) == Material.WATER ? " under water" : ""), 1, Integer::sum);
-                    if (edge) { border++; if (ok) borderPaved++; }
-                }
-                floating += floatingLogs(road, x, z);
-                floatingBefore += floatingLogs(plain, x, z);
-            }
-        }
-        say("roads: middle line paved %d of %d blocks (%.1f%%), at chunk borders %.1f%%; not paved: %s", paved, expected, pct(paved, Math.max(1, expected)), pct(borderPaved, Math.max(1, border)), missing);
-        say("roads: %d paved columns; different in reverse order %d, in a village piece %d, in jungle or swamp %d, blocked headroom %d %s, water removed %d", columns, differs, inHouse, inExcluded, blocked, blockers, drained);
-        say("roads: tree trunks resting on nothing: %d with roads, %d without", floating, floatingBefore);
-        java.nio.file.Path file = plugin.getDataPath().resolve("maps/real.png");
-        java.nio.file.Files.createDirectories(file.getParent());
-        javax.imageio.ImageIO.write(image, "png", file.toFile());
+        Blocks plain = new Blocks(snapshots(without, x0, z0, size), x0, z0, size);
+        Blocks road = new Blocks(snapshots(with, x0, z0, size), x0, z0, size);
+        Blocks back = new Blocks(snapshots(reverse, x0, z0, size), x0, z0, size);
+        new RoadCheck(oracle, planner, near, plain, road, back, this::say).run();
+
+        java.nio.file.Path maps = plugin.getDataPath().resolve("maps");
+        java.nio.file.Files.createDirectories(maps);
+        javax.imageio.ImageIO.write(road.fromAbove(3), "png", maps.resolve("real.png").toFile());
+        int half = Math.min(40, size * 8 - 16);
+        javax.imageio.ImageIO.write(road.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve("side.png").toFile());
+        javax.imageio.ImageIO.write(plain.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve("side-before.png").toFile());
     }
 
-    private static long key(int x, int z) {
-        return ((long) x << 32) | (z & 0xffffffffL);
+    /** A place to look at: the village with most links, the steepest piece of road, a village type, the edge of a jungle or swamp, or a road in a biome with this in its name. */
+    private int[] site(NetworkPlanner planner, String site) throws Exception {
+        if (site.contains("/")) return java.util.Arrays.stream(site.split("/")).mapToInt(Integer::parseInt).toArray();
+        if (site.equals("links")) {
+            var v = planner.villagesIn(-3000, -3000, 3000, 3000).stream()
+                .max(java.util.Comparator.comparingInt((dev.minebahn.plan.VillageGraph.Node n) -> planner.links(n).size()).thenComparing(n -> n)).orElseThrow();
+            return new int[]{v.x(), v.z()};
+        }
+        if (site.startsWith("village_")) {
+            for (var v : planner.villagesIn(-8000, -8000, 8000, 8000).stream().sorted(java.util.Comparator.comparingLong(n -> (long) n.x() * n.x() + (long) n.z() * n.z())).toList()) {
+                if (!planner.layout(v).type().contains(site)) continue;
+                for (var link : planner.links(v)) {
+                    Optional<Road> road = planner.road(link);
+                    if (road.isEmpty() || road.get().points().size() < 40) continue;
+                    List<Road.Point> points = road.get().points();
+                    Road.Point p = points.get(link.a().equals(v) ? 18 : points.size() - 19);
+                    if (p.kind() == Road.Kind.ROAD) return new int[]{(int) p.x(), (int) p.z()};
+                }
+            }
+            throw new IllegalStateException("No road at a " + site);
+        }
+        Road.Point best = null;
+        double most = -1;
+        for (Road road : RoadMap.plan(planner, 0, 0, Integer.getInteger("minebahn.map", 3000), pool)) {
+            List<Road.Point> points = road.points();
+            for (int i = 10; i < points.size() - 10; i++) {
+                Road.Point p = points.get(i);
+                if (site.equals("gap") && p.kind() == Road.Kind.ROAD && points.get(i + 1).kind() == Road.Kind.GAP) return new int[]{(int) p.x(), (int) p.z()};
+                if (points.subList(i - 8, i + 9).stream().anyMatch(q -> q.kind() != Road.Kind.ROAD)) continue;
+                double work = 0;
+                for (int k = i - 5; k <= i + 5; k++) work += Math.min(8, Math.abs(points.get(k).y() - points.get(k).ground()));
+                if (work > most && (site.equals("steep") || oracle.biome((int) p.x(), p.ground(), (int) p.z()).contains(site))) {
+                    most = work;
+                    best = p;
+                }
+            }
+        }
+        if (best == null) throw new IllegalStateException("No road in " + site);
+        return new int[]{(int) best.x(), (int) best.z()};
     }
 
     private static List<CompletableFuture<ChunkSnapshot>> snapshots(World w, int x0, int z0, int size) {
@@ -425,34 +412,6 @@ public final class FeasibilityProbe implements Listener {
             out.add(w.getChunkAtAsync(x0 + x, z0 + z, true).thenApply(c -> c.getChunkSnapshot(true, true, false)));
         }
         return out;
-    }
-
-    private static boolean isWater(ChunkSnapshot c, int x, int y, int z) {
-        return Set.of(Material.WATER, Material.SEAGRASS, Material.TALL_SEAGRASS, Material.KELP, Material.KELP_PLANT).contains(c.getBlockType(x, y, z));
-    }
-
-    private static int land(ChunkSnapshot c, int x, int z) {
-        int y = c.getHighestBlockYAt(x, z);
-        while (y > -60 && !ground(c.getBlockType(x, y, z))) y--;
-        return y;
-    }
-
-    private static int floatingLogs(ChunkSnapshot c, int x, int z) {
-        int y = c.getHighestBlockYAt(x, z), n = 0;
-        for (int k = y; k > y - 30 && k > -60; k--) if (Tag.LOGS.isTagged(c.getBlockType(x, k, z)) && c.getBlockType(x, k - 1, z).isAir()) n++;
-        return n;
-    }
-
-    private static void paint(java.awt.image.BufferedImage image, ChunkSnapshot c, int x, int z, int px, int pz, int scale) {
-        int y = c.getHighestBlockYAt(x, z);
-        while (y > -60 && c.getBlockData(x, y, z).getMapColor().asRGB() == 0) y--;
-        int rgb = c.getBlockData(x, y, z).getMapColor().asRGB();
-        Material m = c.getBlockType(x, y, z);
-        if (m == Material.DIRT_PATH) rgb = 0xc9a45c;
-        int north = z > 0 ? c.getHighestBlockYAt(x, z - 1) : c.getHighestBlockYAt(x, z);
-        double f = Math.clamp(0.88 + (c.getHighestBlockYAt(x, z) - north) * 0.06, 0.6, 1.1);
-        int r = (int) Math.min(255, (rgb >> 16 & 255) * f), g = (int) Math.min(255, (rgb >> 8 & 255) * f), b = (int) Math.min(255, (rgb & 255) * f);
-        for (int i = 0; i < scale; i++) for (int j = 0; j < scale; j++) image.setRGB(px * scale + i, pz * scale + j, r << 16 | g << 8 | b);
     }
 
     // ---- waiting for a plan inside chunk generation, and roads through forests ------------------

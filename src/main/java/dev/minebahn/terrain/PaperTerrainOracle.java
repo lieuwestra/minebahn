@@ -1,4 +1,4 @@
-package dev.villageroads.terrain;
+package dev.minebahn.terrain;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -10,20 +10,31 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.JigsawBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.pools.JigsawJunction;
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import org.bukkit.World;
 import org.bukkit.craftbukkit.CraftWorld;
 
@@ -57,6 +68,8 @@ public final class PaperTerrainOracle implements TerrainOracle {
     private final BiomeManager biomes;
     private final List<StructureSet> obstacleSets;
     private final Map<ObstacleKey, Optional<Box>> obstacles = new ConcurrentHashMap<>();
+    /** Predicted villages by the chunk they start in, for reshaping the land around them. */
+    private final Map<ChunkPos, StructureStart> starts = new ConcurrentHashMap<>();
 
     public PaperTerrainOracle(World world) {
         level = ((CraftWorld) world).getHandle();
@@ -105,6 +118,10 @@ public final class PaperTerrainOracle implements TerrainOracle {
         return pick(cell, (entry, pos) -> Optional.of(start(entry, pos)).filter(StructureStart::isValid)
             .map(start -> Map.entry(entry, start)))
             .filter(found -> found.getKey().structure().is(StructureTags.VILLAGE))
+            .map(found -> {
+                starts.put(found.getValue().getChunkPos(), found.getValue());
+                return found;
+            })
             .map(found -> describe(found.getKey(), found.getValue()));
     }
 
@@ -244,13 +261,57 @@ public final class PaperTerrainOracle implements TerrainOracle {
      */
     @Override
     public Column column(int x, int z) {
+        return column(x, z, Beardifier.EMPTY);
+    }
+
+    @Override
+    public Column column(int x, int z, Village village) {
+        StructureStart start = starts.get(new ChunkPos(village.chunkX(), village.chunkZ()));
+        return column(x, z, start == null ? Beardifier.EMPTY : shaping(start, new ChunkPos(x >> 4, z >> 4)));
+    }
+
+    /** Mirrors Beardifier.forStructuresInChunk, which needs generated chunks. */
+    private static Beardifier shaping(StructureStart start, ChunkPos chunk) {
+        TerrainAdjustment adjustment = start.getStructure().terrainAdaptation();
+        if (adjustment == TerrainAdjustment.NONE) {
+            return Beardifier.EMPTY;
+        }
+        int reach = Beardifier.BEARD_KERNEL_RADIUS, minX = chunk.getMinBlockX(), minZ = chunk.getMinBlockZ();
+        List<Beardifier.Rigid> rigid = new ArrayList<>();
+        List<JigsawJunction> junctions = new ArrayList<>();
+        List<BoundingBox> boxes = new ArrayList<>();
+        for (StructurePiece piece : start.getPieces()) {
+            if (!piece.isCloseToChunk(chunk, reach)) {
+                continue;
+            }
+            if (!(piece instanceof PoolElementStructurePiece pool)) {
+                rigid.add(new Beardifier.Rigid(piece.getBoundingBox(), adjustment, 0));
+                boxes.add(piece.getBoundingBox());
+                continue;
+            }
+            if (pool.getElement().getProjection() == StructureTemplatePool.Projection.RIGID) {
+                rigid.add(new Beardifier.Rigid(pool.getBoundingBox(), adjustment, pool.getGroundLevelDelta()));
+                boxes.add(pool.getBoundingBox());
+            }
+            for (JigsawJunction junction : pool.getJunctions()) {
+                int x = junction.getSourceX(), z = junction.getSourceZ();
+                if (x > minX - reach && z > minZ - reach && x < minX + 15 + reach && z < minZ + 15 + reach) {
+                    junctions.add(junction);
+                    boxes.add(new BoundingBox(new BlockPos(x, junction.getSourceGroundY(), z)));
+                }
+            }
+        }
+        return boxes.isEmpty() ? Beardifier.EMPTY : new Beardifier(rigid, junctions, BoundingBox.encapsulatingBoxes(boxes).orElseThrow().inflatedBy(2 * reach));
+    }
+
+    private Column column(int x, int z, Beardifier shaping) {
         int bottom = level.getMinY(), top = level.getMaxY() + 1;
         if (bottom > USUAL_LOW || top < USUAL_HIGH) {
-            return wholeColumn(x, z);
+            return wholeColumn(x, z, shaping);
         }
-        Column usual = slice(x, z, USUAL_LOW, USUAL_HIGH);
+        Column usual = slice(x, z, USUAL_LOW, USUAL_HIGH, shaping);
         if (usual != null && usual.surfaceY() >= MOUNTAIN) {
-            Column above = slice(x, z, USUAL_HIGH, top);
+            Column above = slice(x, z, USUAL_HIGH, top, shaping);
             if (above != null) {
                 return above.groundY() >= USUAL_HIGH ? above : new Column(usual.groundY(), above.surfaceY());
             }
@@ -258,7 +319,7 @@ public final class PaperTerrainOracle implements TerrainOracle {
         if (usual != null && usual.groundY() >= USUAL_LOW) {
             return usual;
         }
-        Column below = slice(x, z, bottom, USUAL_LOW);
+        Column below = slice(x, z, bottom, USUAL_LOW, shaping);
         int ground = below == null ? bottom : below.groundY();
         int surface = usual != null ? usual.surfaceY() : below == null ? bottom : below.surfaceY();
         return new Column(Math.max(ground, bottom), surface);
@@ -266,13 +327,19 @@ public final class PaperTerrainOracle implements TerrainOracle {
 
     /** The slow but simple version of {@link #column}, used to check it. */
     public Column wholeColumn(int x, int z) {
-        Column column = slice(x, z, level.getMinY(), level.getMaxY() + 1);
+        return wholeColumn(x, z, Beardifier.EMPTY);
+    }
+
+    private Column wholeColumn(int x, int z, Beardifier shaping) {
+        Column column = slice(x, z, level.getMinY(), level.getMaxY() + 1, shaping);
         return column == null ? new Column(level.getMinY(), level.getMinY()) : new Column(Math.max(column.groundY(), level.getMinY()), column.surfaceY());
     }
 
     /** Looks at heights from low (included) to high (excluded). Null if empty; ground is low - 1 if there is only fluid. */
-    private Column slice(int x, int z, int low, int high) {
-        NoiseColumn column = generator.getBaseColumn(x, z, LevelHeightAccessor.create(low, high - low), state.randomState());
+    private Column slice(int x, int z, int low, int high, Beardifier shaping) {
+        NoiseColumn column = shaping == Beardifier.EMPTY || !(generator instanceof NoiseBasedChunkGenerator noise)
+            ? generator.getBaseColumn(x, z, LevelHeightAccessor.create(low, high - low), state.randomState())
+            : shapedColumn(noise.generatorSettings().value(), x, z, LevelHeightAccessor.create(low, high - low), shaping);
         int surface = Integer.MIN_VALUE;
         for (int y = high - 1; y >= low; y--) {
             BlockState block = column.getBlock(y);
@@ -287,6 +354,27 @@ public final class PaperTerrainOracle implements TerrainOracle {
             }
         }
         return surface == Integer.MIN_VALUE ? null : new Column(low - 1, surface);
+    }
+
+    /** Mirrors NoiseBasedChunkGenerator.iterateNoiseColumn, which leaves structures out. */
+    private NoiseColumn shapedColumn(NoiseGeneratorSettings settings, int x, int z, LevelHeightAccessor heights, Beardifier shaping) {
+        var noise = settings.noiseSettings().clampToHeightAccessor(heights);
+        BlockState[] blocks = new BlockState[Math.max(0, noise.height())];
+        if (blocks.length > 0) {
+            var volume = new DensityVolume(1, noise.height(), 1, x, noise.minY(), z);
+            var lava = new Aquifer.FluidStatus(-54, Blocks.LAVA.defaultBlockState());
+            var sea = new Aquifer.FluidStatus(settings.seaLevel(), settings.defaultFluid());
+            Aquifer.FluidPicker fluids = (fx, fy, fz) -> fy < Math.min(-54, settings.seaLevel()) ? lava : sea;
+            try (NoiseChunk chunk = new NoiseChunk(state.randomState(), shaping, settings, fluids, Blender.empty(), volume);
+                 var density = chunk.cachingSamplers().get(settings.noiseRouter().finalDensity()).sampleVolume(chunk.volume())) {
+                // From the top down, like the game does: the aquifer remembers what it saw.
+                for (int i = volume.sizeY() - 1; i >= 0; i--) {
+                    BlockState block = chunk.aquifer().computeSubstance(x, volume.blockY(i), z, density.get(volume.indexUnchecked(0, i, 0)));
+                    blocks[i] = block == null ? settings.defaultBlock() : block;
+                }
+            }
+        }
+        return new NoiseColumn(noise.minY(), blocks);
     }
 
     @Override

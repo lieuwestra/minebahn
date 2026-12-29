@@ -1,7 +1,7 @@
-package dev.villageroads.plan;
+package dev.minebahn.plan;
 
-import dev.villageroads.plan.Road.Point;
-import dev.villageroads.terrain.TerrainOracle.Box;
+import dev.minebahn.plan.Road.Point;
+import dev.minebahn.terrain.TerrainOracle.Box;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,6 +29,8 @@ public final class RoadIndex {
     public record Piece(Road road, int to) {
         public Point a() { return road.points().get(to - 1); }
         public Point b() { return road.points().get(to); }
+        /** Height in half blocks, {@code t} from 0 at a to 1 at b. */
+        public int height(double t) { return road.heights().at(to, t); }
     }
 
     /** Everything needed to build one chunk: road pieces, and village buildings and streets that must stay as they are. */
