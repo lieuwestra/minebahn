@@ -4,7 +4,7 @@ For server owners. Minebahn needs Paper 26.3 and Java 25. Players need nothing.
 
 ## Install
 
-1. Run `./gradlew assemble`, which needs Java 25, and copy `build/libs/minebahn-1.0.0.jar` to the `plugins` folder.
+1. Download the `minebahn` jar from the [latest release](https://github.com/lieuwestra/minebahn/releases/latest) and copy it to the `plugins` folder.
 2. Is your world not called `world`? Then create `plugins/Minebahn/config.yml` **before the first start**, with your world's name: `worlds: [my_world]`. The settings you leave out get their standard value.
 3. Start the server with a new world.
 
@@ -38,6 +38,7 @@ Operators can use them, and anyone with the permission `minebahn.admin`.
 
 ## Updates
 
+- [CHANGELOG.md](../CHANGELOG.md) lists what is new in each version. Remove the old jar when you add a new one.
 - A new version of the plugin plans every route again. If that version changes how routes are planned, roads may not fit together at the edge of explored land, as after a Minecraft terrain update.
 - The same goes for data packs that change terrain, biomes or villages.
 - Each version of Minebahn works with one Paper version (D1).

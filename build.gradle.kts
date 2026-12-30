@@ -1,5 +1,6 @@
 plugins {
     `java-library`
+    `maven-publish`
     id("io.papermc.paperweight.userdev") version "2.0.0-beta.24"
     id("xyz.jpenilla.run-paper") version "3.2.0"
 }
@@ -25,6 +26,32 @@ dependencies {
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+// The package on GitHub. The release workflow provides the variables, so this also works in a fork.
+publishing {
+    publications.register<MavenPublication>("plugin") {
+        from(components["java"])
+        pom {
+            name = "Minebahn"
+            description = "Paper plugin that connects villages with roads during world generation."
+            url = "https://github.com/lieuwestra/minebahn"
+            licenses {
+                license {
+                    name = "MIT"
+                    url = "https://opensource.org/license/mit"
+                }
+            }
+        }
+    }
+    repositories.maven {
+        name = "GitHub"
+        url = uri("https://maven.pkg.github.com/" + (System.getenv("GITHUB_REPOSITORY") ?: "lieuwestra/minebahn"))
+        credentials {
+            username = System.getenv("GITHUB_ACTOR")
+            password = System.getenv("GITHUB_TOKEN")
+        }
+    }
 }
 
 tasks {

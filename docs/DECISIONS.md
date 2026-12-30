@@ -1,7 +1,7 @@
 # Decisions
 
 Each entry gives the decision, its status, and the options that were weighed.
-**Accepted** means confirmed by the project owner. **Proposed** means still open to confirmation. Dates: D1 to D21 are from 2026-12-29, D22 to D24 from 2026-12-30.
+**Accepted** means confirmed by the project owner. **Proposed** means still open to confirmation. Dates: D1 to D21 are from 2026-12-29, D22 to D25 from 2026-12-30.
 When a decision changes later, keep the old entry, mark it *Superseded*, and link the new one.
 
 | # | Question | Decision | Status |
@@ -30,6 +30,7 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D22 | Markers where no road is built | Signal fires on water and ice, stone pillars in jungle, lantern posts in swamp; the first and last directly at the end of the road | Accepted |
 | D23 | Settings, stored routes and memory | Both kept in the world's own folder; stored routes recognise changes themselves; memory use has a limit | Accepted |
 | D24 | Licence | MIT | Accepted |
+| D25 | Downloads | Releases and a Maven package on GitHub, made by a workflow when a version tag is pushed | Accepted; the way it works is Proposed |
 
 ## D1: Target version
 
@@ -296,6 +297,22 @@ Docks:
 ## D24: Licence
 
 **Decision (owner):** the MIT licence. Anyone may use, change and share the plugin, as long as the licence text stays with it. The text is in [LICENSE](../LICENSE) and inside the released jar.
+
+## D25: Downloads
+
+**Decision (owner):** the plugin can be downloaded from GitHub, as a release and as a package.
+
+**Proposed:** the way it works.
+
+| Choice | Reason |
+|---|---|
+| Pushing a tag such as `v1.0.0` starts it | Nothing is published by accident. The tag must match the version in the build file |
+| GitHub builds the jar, after all unit tests pass | A release always matches the code of its tag |
+| The release notes come from [CHANGELOG.md](../CHANGELOG.md) | Server owners must know whether an update plans roads differently. Without notes for a version, nothing is published |
+| Releases are the download for server owners; the package is for build tools | GitHub asks for an access token to download any package, even a public one |
+| Only actions made by GitHub itself are used | The workflow may publish in the repository, so the less outside code it runs, the better |
+
+The checks that need a server, such as the ones in [RELEASE.md](RELEASE.md), do not run on GitHub. Run them before pushing a tag.
 
 ## Alternatives to building this
 

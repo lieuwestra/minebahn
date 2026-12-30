@@ -32,15 +32,8 @@ The roads are part of world generation, like any other structure: they are there
 
 You need a **Paper 26.3** server with **Java 25**. Other Minecraft versions and Folia do not work.
 
-1. There is no download yet, so build the plugin yourself with JDK 25:
-
-   ```
-   git clone https://github.com/lieuwestra/minebahn.git
-   cd minebahn
-   ./gradlew assemble
-   ```
-
-2. Copy `build/libs/minebahn-1.0.0.jar` to the `plugins` folder of your server. You do not need `minebahn-probe`; it only contains tests.
+1. Download the `minebahn` jar from the [latest release](https://github.com/lieuwestra/minebahn/releases/latest).
+2. Copy it to the `plugins` folder of your server.
 3. If your world is not called `world`, create `plugins/Minebahn/config.yml` with its name before you start the server:
 
    ```yaml
@@ -74,7 +67,16 @@ You can change how far apart linked villages may be, the biomes without roads, t
 
 ## Fork it
 
-`./gradlew build` builds the plugin and runs the unit tests. `./gradlew runServer` starts a test server in the `run` folder; it stops the first time, until you accept the Minecraft EULA in `run/eula.txt`.
+You need JDK 25.
+
+`./gradlew build` runs the unit tests and builds the plugin, `build/libs/minebahn-<version>.jar`. The `minebahn-probe` jar next to it only contains tests. `./gradlew runServer` starts a test server in the `run` folder; it stops the first time, until you accept the Minecraft EULA in `run/eula.txt`.
+
+To publish a version, on this repository or your fork:
+
+1. Set `version` in `build.gradle.kts`, and describe the changes in [CHANGELOG.md](CHANGELOG.md) under a heading with that version.
+2. Push the commit, and then a tag with the same version, such as `v1.0.0`.
+
+GitHub then tests and builds it, and publishes a release with the jar. In a fork, first switch on workflows in the *Actions* tab. The jar is also published as the Maven package `dev.minebahn:minebahn`, for build tools. GitHub asks for an access token to download packages, so use the release if you only want the plugin.
 
 These documents tell you, or Claude, how it works and why:
 
