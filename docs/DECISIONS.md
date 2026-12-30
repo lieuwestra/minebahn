@@ -28,7 +28,7 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D20 | Village exits, humps and decks | Straight out of the street; no needless ups and downs; decks only where nearly level | Accepted |
 | D21 | Shape of fords and docks | Fords one block deep on a gravel bed; docks are small slab piers at right angles | Accepted |
 | D22 | Markers where no road is built | Signal fires on water and ice, stone pillars in jungle, lantern posts in swamp; the first and last directly at the end of the road | Accepted |
-| D23 | Settings, stored routes and memory | Both kept in the world's own folder; stored routes recognise changes themselves; memory use has a limit | Proposed |
+| D23 | Settings, stored routes and memory | Both kept in the world's own folder; stored routes recognise changes themselves; memory use has a limit | Accepted |
 | D24 | Licence | MIT | Accepted |
 
 ## D1: Target version
@@ -282,7 +282,7 @@ Docks:
 
 ## D23: Settings, stored routes and memory
 
-**Proposed:** chosen while building milestone 6, within D9.
+**Decision:** chosen while building milestone 6, within D9, and accepted by the owner.
 
 | Choice | Reason |
 |---|---|
