@@ -66,4 +66,4 @@ These follow from earlier decisions and can be changed.
 - Some villages near the ocean get no dock because no shore can be reached within 128 blocks: 7 cases on these maps, against 27 that got one.
 - Only three long links appeared on these maps: two used waypoints, one was planned directly.
 - On the maps above, frozen rivers and oceans are still treated as open water. Roads now stop at the ice (D18).
-- Plans are kept in memory only and never cleared. The cache with a size limit comes with the release milestone.
+- Plans were kept in memory only and never cleared. Since milestone 6 there is a limit, and routes are stored on disk.

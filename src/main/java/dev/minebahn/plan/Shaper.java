@@ -199,7 +199,7 @@ final class Shaper {
                 Arrays.fill(kinds, from, to, Kind.ICE);
                 continue;
             }
-            if (water[from] && width > settings.maxFerryLength()) {
+            if (water[from] && width > Math.max(settings.maxFerryLength(), settings.maxFordWidth())) {
                 return null;
             }
             Arrays.fill(kinds, from, to, !water[from] ? Kind.ROAD : width <= settings.maxFordWidth() ? Kind.FORD : Kind.FERRY);

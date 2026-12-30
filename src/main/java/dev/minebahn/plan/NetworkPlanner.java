@@ -26,6 +26,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Plans the road network. Every answer is worked out from the terrain and settings alone and then remembered,
@@ -53,6 +55,9 @@ public final class NetworkPlanner {
 
     private final TerrainOracle oracle;
     private final Settings settings;
+    private final RouteStore store;
+    private final AtomicInteger planned = new AtomicInteger();
+    private final AtomicLong planningTime = new AtomicLong(), longest = new AtomicLong();
     private final Map<String, AtomicInteger> notes = new ConcurrentHashMap<>();
 
     private final Memo<Cell, Optional<Node>> villages;
@@ -66,17 +71,46 @@ public final class NetworkPlanner {
     private final Memo<Node, Optional<Road>> dockRoads;
 
     public NetworkPlanner(TerrainOracle oracle, Settings settings) {
+        this(oracle, settings, RouteStore.NONE);
+    }
+
+    public NetworkPlanner(TerrainOracle oracle, Settings settings, RouteStore store) {
         this.oracle = oracle;
         this.settings = settings;
-        villages = new Memo<>(cell -> oracle.hasVillage(cell) ? Optional.of(node(oracle.candidate(cell))) : Optional.empty());
-        layouts = new Memo<>(node -> oracle.village(cellOf(node)).orElseThrow());
-        neighbours = new Memo<>(this::findNeighbours);
-        kept = new Memo<>(this::shouldKeep);
-        lands = new Memo<>(this::findLand);
-        grounds = new Memo<>(this::findGround);
-        structures = new Memo<>(this::findStructures);
-        roads = new Memo<>(this::planRoad);
-        dockRoads = new Memo<>(this::planDockRoad);
+        this.store = store;
+        // The limits keep all of this together below about 150 MB, however far the world is explored.
+        villages = new Memo<>(40_000, cell -> oracle.hasVillage(cell) ? Optional.of(node(oracle.candidate(cell))) : Optional.empty());
+        layouts = new Memo<>(500, node -> store.village(node, () -> oracle.village(cellOf(node)).orElseThrow()));
+        neighbours = new Memo<>(5_000, this::findNeighbours);
+        kept = new Memo<>(10_000, this::shouldKeep);
+        lands = new Memo<>(1_000, this::findLand);
+        grounds = new Memo<>(100_000, this::findGround);
+        structures = new Memo<>(5_000, this::findStructures);
+        roads = new Memo<>(1_000, link -> store.road(link, () -> timed(() -> planRoad(link))));
+        dockRoads = new Memo<>(1_000, node -> store.dockRoad(node, () -> timed(() -> planDockRoad(node))));
+    }
+
+    public Settings settings() {
+        return settings;
+    }
+
+    private Optional<Road> timed(Supplier<Optional<Road>> plan) {
+        long start = System.nanoTime();
+        Optional<Road> road = plan.get();
+        long time = System.nanoTime() - start;
+        if (road.isPresent()) {
+            planned.incrementAndGet();
+        }
+        planningTime.addAndGet(time);
+        longest.accumulateAndGet(time, Math::max);
+        return road;
+    }
+
+    /** What was planned since the start, without what came from the store. Times are in seconds. */
+    public record Stats(int roads, double total, double longest) {}
+
+    public Stats stats() {
+        return new Stats(planned.get(), planningTime.get() / 1e9, longest.get() / 1e9);
     }
 
     // ---- network ------------------------------------------------------------------------------
@@ -259,7 +293,8 @@ public final class NetworkPlanner {
                 note("dock: wanted");
             }
         }
-        List<Marker> markers = Marker.along(shaped.points(), Road.sections(shaped.points()), oracle, settings);
+        List<Marker> markers = new MarkerPlanner(shaped.points(), docks, joined,
+            (x, z) -> free(houses, HOUSE_MARGIN + 1, x, z) && clearOfStructures(x, z), oracle, settings).plan();
         markers.forEach(m -> note("marker: " + m.type().name().toLowerCase(java.util.Locale.ROOT)));
         return Optional.of(new Road(link, null, shaped.points(), docks, shaped.heights(), markers));
     }
@@ -571,7 +606,7 @@ public final class NetworkPlanner {
 
     private Optional<Road> planDockRoad(Node village) {
         int reach = settings.villageDockDistance();
-        if (!oceanWithin(village, reach + VILLAGE_RADIUS)) {
+        if (reach == 0 || !oceanWithin(village, reach + VILLAGE_RADIUS)) {
             return Optional.empty(); // saves computing the layout, which is expensive
         }
         Village layout = layouts.get(village);

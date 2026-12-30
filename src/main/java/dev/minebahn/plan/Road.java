@@ -18,6 +18,11 @@ public record Road(Link link, Node village, List<Point> points, List<Dock> docks
 
     public enum Kind { ROAD, FORD, FERRY, ICE, GAP }
 
+    /** Whether blocks are placed there; otherwise there are only markers. */
+    public static boolean built(Kind kind) {
+        return kind == Kind.ROAD || kind == Kind.FORD;
+    }
+
     /** @param ground predicted land height, or water surface; {@code y} is the planned height of the road */
     public record Point(double x, double z, int ground, double y, Kind kind) {}
 
@@ -40,6 +45,25 @@ public record Road(Link link, Node village, List<Point> points, List<Dock> docks
             }
         }
         return out;
+    }
+
+    /** The markers of one section, in the order of the route. */
+    public List<Marker> markers(Section section) {
+        return markers.stream().filter(m -> {
+            boolean water = m.type() == Marker.Type.BEACON;
+            Section closest = null;
+            double least = Double.MAX_VALUE;
+            for (Section s : sections()) {
+                for (int i = s.from(); i <= s.to() && !built(s.kind()) && water == (s.kind() != Kind.GAP); i++) {
+                    double far = Math.hypot(m.x() + 0.5 - points.get(i).x, m.z() + 0.5 - points.get(i).z);
+                    if (far < least) {
+                        least = far;
+                        closest = s;
+                    }
+                }
+            }
+            return section.equals(closest);
+        }).toList();
     }
 
     /** The height in half blocks at the place on this road closest to a point, or null if that is further than {@code reach}. */

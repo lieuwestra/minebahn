@@ -129,17 +129,21 @@ public final class RoadQuality {
         Map<String, List<Integer>> lengths = new TreeMap<>(), counts = new TreeMap<>();
         Map<String, Double> widest = new TreeMap<>();
         Map<String, Integer> biomes = new TreeMap<>();
+        List<Double> ends = new ArrayList<>();
         for (Road road : roads) {
             road.markers().forEach(m -> biomes.merge(m.type() + " " + m.biome().substring(m.biome().indexOf(':') + 1), 1, Integer::sum));
             List<Point> p = road.points();
             for (Road.Section s : road.sections()) {
-                if (s.kind() == Kind.ROAD || s.kind() == Kind.FORD) continue;
+                if (Road.built(s.kind())) continue;
                 String kind = s.kind().name();
                 lengths.computeIfAbsent(kind, k -> new ArrayList<>()).add((s.to() - s.from() + 1) * 4);
                 List<double[]> stops = new ArrayList<>();
                 if (s.from() > 0) stops.add(new double[]{p.get(s.from() - 1).x(), p.get(s.from() - 1).z()});
-                for (Marker m : road.markers()) {
-                    if (p.subList(s.from(), s.to() + 1).stream().anyMatch(at -> Math.abs(m.x() - at.x()) <= 8 && Math.abs(m.z() - at.z()) <= 8)) stops.add(new double[]{m.x(), m.z()});
+                List<Marker> own = road.markers(s);
+                own.forEach(m -> stops.add(new double[]{m.x() + 0.5, m.z() + 0.5}));
+                if (!own.isEmpty()) {
+                    if (s.from() > 0 && Road.built(p.get(s.from() - 1).kind())) ends.add(away(p.get(s.from() - 1), own.getFirst()));
+                    if (s.to() < p.size() - 1 && Road.built(p.get(s.to() + 1).kind())) ends.add(away(p.get(s.to() + 1), own.getLast()));
                 }
                 if (s.to() < p.size() - 1) stops.add(new double[]{p.get(s.to() + 1).x(), p.get(s.to() + 1).z()});
                 counts.computeIfAbsent(kind, k -> new ArrayList<>()).add(stops.size());
@@ -151,11 +155,23 @@ public final class RoadQuality {
         StringBuilder out = new StringBuilder("markers " + biomes + ";");
         lengths.forEach((kind, l) -> out.append(" %s: %d parts, length median %d, most %d, furthest between stops %.0f;".formatted(kind, l.size(),
             l.stream().sorted().toList().get(l.size() / 2), l.stream().max(Integer::compare).orElse(0), widest.getOrDefault(kind, 0.0))));
+        ends.sort(null);
+        if (!ends.isEmpty()) {
+            out.append(" from the end of a road to its marker: %d, median %.1f, 95%% within %.1f, most %.1f;".formatted(ends.size(), ends.get(ends.size() / 2), ends.get(ends.size() * 95 / 100), ends.getLast()));
+        }
         out.append(" beacons:");
         roads.stream().map(r -> r.markers().stream().filter(m -> m.type() == Marker.Type.BEACON).toList()).filter(l -> !l.isEmpty())
             .forEach(l -> out.append(" [").append(l.getFirst().biome().substring(l.getFirst().biome().indexOf(':') + 1))
                 .append(l.stream().map(m -> " " + m.x() + "/" + m.z()).collect(java.util.stream.Collectors.joining())).append("]"));
+        out.append(" lanterns:");
+        roads.forEach(r -> r.sections().stream().filter(s -> s.kind() == Kind.GAP).map(r::markers).filter(l -> !l.isEmpty())
+            .forEach(l -> out.append(" [").append(l.getFirst().biome().substring(l.getFirst().biome().indexOf(':') + 1)).append(" ")
+                .append(l.getFirst().x()).append("/").append(l.getFirst().z()).append(" to ").append(l.getLast().x()).append("/").append(l.getLast().z()).append("]")));
         return out.toString();
+    }
+
+    private static double away(Point end, Marker marker) {
+        return Math.hypot(marker.x() + 0.5 - end.x(), marker.z() + 0.5 - end.z());
     }
 
     /** The angle between a street and the first 20 blocks of the road that continues it. */

@@ -6,11 +6,12 @@ seed=${1:-1234}; port=${2:-25565}; cd "$(dirname "$0")/.." || exit 1
 D=run/play$seed
 if [ ! -s $D/tour.txt ]; then
   echo "Generating the land along the roads and looking for examples; this takes a few minutes."
-  MAP=${MAP:-1500} LIMIT=600 nice -n 10 tools/test-server.sh play$seed 26.3 $seed 25601 tour
+  MAP=${MAP:-1500} LIMIT=600 nice -n 10 tools/test-server.sh play$seed 26.3 $seed $((port + 100)) tour
   grep -o "tour: .*/tp @s .*" $D/out.log > $D/tour.txt || { echo "No examples found; see $D/out.log"; exit 1; }
 fi
 python3 tools/tour-menu.py $D || exit 1
-cp build/libs/minebahn-0.1.0-SNAPSHOT.jar $D/plugins/
+rm -f $D/plugins/minebahn-*.jar; cp build/libs/minebahn-1.0.0.jar $D/plugins/
+echo "worlds: [world]" > $D/plugins/Minebahn/config.yml
 cat > $D/server.properties <<P
 level-seed=$seed
 server-ip=127.0.0.1

@@ -1,3 +1,72 @@
-# Worlds whose new chunks get roads between villages.
+# Minebahn: roads between villages in newly generated land.
+#
+# A world copies these settings when it first gets roads, to minebahn/settings.yml in its own folder, and keeps that
+# copy. Changes here, apart from the list of worlds, only affect worlds that have no copy yet. All lengths are in blocks.
+# Restart the server after a change.
+
+# Worlds whose new chunks get roads. Only overworlds that generate structures can have them.
 worlds:
   - world
+
+network:
+  # Villages further apart than this, in a straight line, are never linked. 500 to 8000; high values cost more time.
+  max-link-length: 4000
+  # Links longer than this pass through places where a village could have been, which gives them natural bends.
+  waypoints-above: 2000
+  # Now and then a village gets one more, where leaving that road out would cut it off from others. 1 to 6.
+  max-links-per-village: 3
+  # No roads are built here, only markers.
+  excluded-biomes:
+    - minecraft:jungle
+    - minecraft:sparse_jungle
+    - minecraft:bamboo_jungle
+    - minecraft:swamp
+    - minecraft:mangrove_swamp
+
+water:
+  # Up to this width, water is made shallow enough to walk through. Wider water gets a dock on both sides. 0 to 96.
+  max-ford-width: 48
+  # Villages with wider water between them are not linked. 0 to 4000.
+  max-ferry-length: 2000
+  # A village this close to an ocean gets its own dock. 0 to 256; 0 for none.
+  village-dock-distance: 128
+
+# The distance between markers where no road is built; 0 for no markers.
+markers:
+  # Signal fires on open water and ice. Halved among icebergs. 48 to 512.
+  water: 192
+  # Lanterns where the view is good: swamp and sparse jungle. 8 to 256.
+  open: 48
+  # Lanterns between dense trees: other jungles and mangrove swamp. 8 to 256.
+  dense: 16
+
+road:
+  # The surface of the road for each group of biomes: blocks and how often each is used.
+  materials:
+    default:
+      dirt_path: 7
+      coarse_dirt: 2
+      gravel: 1
+    # Without coarse dirt, which moss would grow over.
+    pale-garden:
+      dirt_path: 7
+      gravel: 2
+      packed_mud: 1
+    # Desert and beach.
+    sand:
+      smooth_sandstone: 7
+      sandstone: 2
+      cut_sandstone: 1
+    badlands:
+      smooth_red_sandstone: 7
+      red_sandstone: 2
+      cut_red_sandstone: 1
+    snowy:
+      gravel: 7
+      packed_mud: 2
+      cobblestone: 1
+    # Mountain peaks, windswept hills and stony shores.
+    rocky:
+      gravel: 7
+      cobblestone: 2
+      stone: 1

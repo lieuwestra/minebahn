@@ -6,7 +6,6 @@ import dev.minebahn.plan.Road;
 import dev.minebahn.plan.Road.Dock;
 import dev.minebahn.plan.Road.Kind;
 import dev.minebahn.plan.Road.Point;
-import dev.minebahn.plan.Settings;
 import dev.minebahn.plan.VillageGraph.Link;
 import dev.minebahn.plan.VillageGraph.Node;
 import dev.minebahn.terrain.TerrainOracle;
@@ -49,7 +48,7 @@ public final class RoadMap {
     public static List<Road> plan(NetworkPlanner planner, int centerX, int centerZ, int radius, ExecutorService pool) throws Exception {
         List<Node> villages = planner.villagesIn(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         Set<Link> links = new LinkedHashSet<>();
-        int reach = radius + Settings.DEFAULT.maxLinkLength() / 2;
+        int reach = radius + planner.settings().maxLinkLength() / 2;
         planner.villagesIn(centerX - reach, centerZ - reach, centerX + reach, centerZ + reach).forEach(v ->
             planner.links(v).stream().filter(l -> touches(l, centerX, centerZ, radius + BEND)).forEach(links::add));
         List<Future<Optional<Road>>> jobs = new ArrayList<>();

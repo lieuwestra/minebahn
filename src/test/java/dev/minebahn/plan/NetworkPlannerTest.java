@@ -18,6 +18,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -443,75 +444,103 @@ class NetworkPlannerTest {
     // ---- markers where no road is built (decision D22) ------------------------------------------------------
 
     @Test
-    void markersLeadThroughJungleAndAcrossWideWater() {
-        int beacons = 0, pillars = 0, inSight = 0;
+    void markersStandAtBothEndsOfTheRoadAndLeadToTheOtherSide() {
+        int beacons = 0, pillars = 0;
+        List<Double> ends = new ArrayList<>();
         for (long seed = 1; seed <= 8; seed++) {
             NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), Settings.DEFAULT);
-            for (Road road : links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList()) {
+            List<Road> roads = links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList();
+            for (Road road : roads) {
                 List<Marker> left = new ArrayList<>(road.markers());
+                List<Point> p = road.points();
                 for (Road.Section s : road.sections()) {
-                    if (s.kind() == Kind.ROAD || s.kind() == Kind.FORD) continue;
-                    // Lanterns stand on or a little beside a point of the route.
-                    double limit = s.kind() == Kind.GAP ? Settings.DEFAULT.lanternDistanceDense() + 5 * Shaper.SPACING + 14 : 192;
-                    List<double[]> stops = new ArrayList<>();
-                    if (s.from() > 0) stops.add(xz(road.points().get(s.from() - 1)));
-                    for (int i = s.from(); i <= s.to(); i++) {
-                        Point p = road.points().get(i);
-                        for (Marker m : List.copyOf(left)) {
-                            if (Math.abs(m.x() + 0.5 - p.x()) > 7 || Math.abs(m.z() + 0.5 - p.z()) > 7) continue;
-                            left.remove(m);
-                            stops.add(new double[]{m.x() + 0.5, m.z() + 0.5});
-                            if (s.kind() == Kind.GAP) {
-                                pillars++;
-                                assertEquals(Marker.Type.PILLAR, m.type());
-                                for (int at : new int[]{m.x(), m.z()}) assertTrue(Math.floorMod(at, 16) >= 2 && Math.floorMod(at, 16) <= 13, "fits in its chunk: " + m);
-                            } else {
-                                beacons++;
-                                assertEquals(Marker.Type.BEACON, m.type());
-                                for (int at : new int[]{m.x(), m.z()}) assertTrue(Math.floorMod(at, 16) >= 1 && Math.floorMod(at, 16) <= 14, "fits in its chunk: " + m);
-                            }
-                        }
+                    if (Road.built(s.kind())) continue;
+                    List<Marker> own = road.markers(s);
+                    left.removeAll(own);
+                    boolean gap = s.kind() == Kind.GAP;
+                    for (Marker m : own) {
+                        assertEquals(gap ? Marker.Type.PILLAR : Marker.Type.BEACON, m.type());
+                        int room = gap ? 2 : 1;
+                        for (int at : new int[]{m.x(), m.z()}) assertTrue(Math.floorMod(at, 16) >= room && Math.floorMod(at, 16) <= 15 - room, "fits in its chunk: " + m);
                     }
-                    if (s.to() < road.points().size() - 1) stops.add(xz(road.points().get(s.to() + 1)));
-                    if (stops.size() == 2) inSight++;
-                    for (int i = 1; i < stops.size(); i++) {
-                        double dx = stops.get(i)[0] - stops.get(i - 1)[0], dz = stops.get(i)[1] - stops.get(i - 1)[1];
-                        assertTrue(Math.sqrt(dx * dx + dz * dz) <= limit, "too far apart: " + Math.sqrt(dx * dx + dz * dz) + " " + s);
+                    if (gap) pillars += own.size(); else beacons += own.size();
+                    double length = (s.to() - s.from() + 1) * Shaper.SPACING;
+                    Point before = s.from() > 0 && Road.built(p.get(s.from() - 1).kind()) ? p.get(s.from() - 1) : null;
+                    Point after = s.to() < p.size() - 1 && Road.built(p.get(s.to() + 1).kind()) ? p.get(s.to() + 1) : null;
+                    if (own.isEmpty()) {
+                        assertTrue(length <= (gap ? 16 : 128), "no markers over " + length + " blocks");
+                        continue;
+                    }
+                    if (before != null) ends.add(far(before, own.getFirst()));
+                    if (after != null) ends.add(far(after, own.getLast()));
+                    // Lanterns between the ends stand on or a little beside a point of the route.
+                    double limit = gap ? Settings.DEFAULT.lanternDistanceDense() + 5 * Shaper.SPACING + 14 : 192;
+                    for (int i = 1; i < own.size(); i++) {
+                        double apart = Math.hypot(own.get(i).x() - own.get(i - 1).x(), own.get(i).z() - own.get(i - 1).z());
+                        assertTrue(apart <= limit, "too far apart: " + apart + " " + s);
                     }
                 }
                 assertEquals(List.of(), left, "markers where a road is built");
+                // Never on a road, a pier or a house.
+                for (Marker m : road.markers()) {
+                    for (Road other : roads) for (Point q : other.points()) if (Road.built(q.kind())) assertTrue(far(q, m) >= 3.5, m + " on the road at " + q);
+                    for (Road.Dock dock : road.docks()) for (Pier.Cell c : dock.pier().cells()) assertTrue(Math.max(Math.abs(c.x() - m.x()), Math.abs(c.z() - m.z())) > 1, m + " on a pier");
+                    for (dev.minebahn.terrain.TerrainOracle.Box house : planner.villagePieces(road)) assertFalse(house.near(m.x() + 0.5, m.z() + 0.5, 1.5), m + " at a house");
+                }
             }
         }
-        assertTrue(beacons > 0 && pillars > 20 && inSight > 0, "beacons " + beacons + ", pillars " + pillars + ", none needed " + inSight);
+        assertTrue(beacons > 0 && pillars > 20, "beacons " + beacons + ", pillars " + pillars);
+        ends.sort(null);
+        assertTrue(ends.size() > 20 && ends.get(ends.size() * 9 / 10) < 8 && ends.getLast() < 14, "from a road to its marker: " + ends);
     }
 
-    /** A straight crossing between two shores, {@code width} blocks wide. */
-    private static List<Marker> beacons(int width, FakeLand land) {
+    private static double far(Point p, Marker m) {
+        return Math.hypot(m.x() + 0.5 - p.x(), m.z() + 0.5 - p.z());
+    }
+
+    /** Markers of a route through land without houses or other roads. */
+    private static List<Marker> markers(List<Point> points, FakeLand land) {
+        return new MarkerPlanner(points, List.of(), List.of(), (x, z) -> true, land, Settings.DEFAULT).plan();
+    }
+
+    /** A straight crossing {@code width} blocks wide, from a shore with a road to one with a road or a jungle. */
+    private static List<Marker> beacons(int width, FakeLand land, Kind end) {
         List<Point> points = new ArrayList<>();
-        for (int x = -8; x <= width + 8; x += 4) {
-            points.add(new Point(x + 0.5, 0.5, FakeLand.SEA, FakeLand.SEA, x <= 0 || x >= width ? Kind.ROAD : Kind.FERRY));
+        for (int x = -40; x <= width + 40; x += 4) {
+            points.add(new Point(x + 0.5, 0.5, FakeLand.SEA, FakeLand.SEA, x <= 0 ? Kind.ROAD : x < width ? Kind.FERRY : end));
         }
-        return Marker.along(points, Road.sections(points), land, Settings.DEFAULT);
+        return markers(points, land).stream().filter(m -> m.type() == Marker.Type.BEACON).toList();
+    }
+
+    /** Sea, with land of the same height before 0 and behind {@code width}. */
+    private static FakeLand sea(int width) {
+        return new FakeLand(1) {
+            @Override public Column column(int x, int z) { return x <= 0 || x >= width ? new Column(SEA, SEA) : new Column(SEA - 20, SEA); }
+        };
     }
 
     @Test
     void openWaterGetsAsFewBeaconsAsCanBeSeenFromEachOther() {
-        FakeLand sea = new FakeLand(1) {
-            @Override public Column column(int x, int z) { return new Column(SEA - 20, SEA); }
-        };
-        assertEquals(0, beacons(60, sea).size());
-        assertEquals(0, beacons(124, sea).size());
-        assertEquals(1, beacons(200, sea).size());
-        assertEquals(2, beacons(400, sea).size());
-        assertEquals(5, beacons(1000, sea).size());
-        // The shores are harder to see than a fire, so they are closer to the first and last one.
-        List<Marker> two = beacons(400, sea);
-        assertTrue(two.getFirst().x() < two.getLast().x() - two.getFirst().x());
+        int[][] widths = {{60, 0}, {124, 0}, {160, 2}, {200, 3}, {400, 4}, {1000, 7}};
+        for (int[] w : widths) {
+            List<Marker> all = beacons(w[0], sea(w[0]), Kind.ROAD);
+            assertEquals(w[1], all.size(), "over " + w[0] + " blocks");
+            if (all.isEmpty()) continue;
+            // The first and last stand on the shore, right beside the end of the road.
+            for (Marker m : List.of(all.getFirst(), all.getLast())) {
+                int end = m == all.getFirst() ? 0 : w[0];
+                assertTrue(Math.hypot(m.x() - end, m.z()) < 6 && (m.x() <= 0 || m.x() >= w[0]), "not at the end of the road: " + m);
+            }
+        }
+        // A lantern on the shore of a jungle is harder to see than a fire, so the last beacon is closer to it.
+        List<Marker> jungle = beacons(600, sea(600), Kind.GAP);
+        int last = 600 - jungle.getLast().x(), between = jungle.getLast().x() - jungle.get(jungle.size() - 2).x();
+        assertTrue(last > 60 && last < between, last + " to the shore, " + between + " between beacons");
 
         FakeLand island = new FakeLand(1) {
             @Override public Column column(int x, int z) { return x > 480 && x < 500 ? new Column(80, 80) : new Column(SEA - 20, SEA); }
         };
-        assertEquals(5, beacons(1000, island).size(), "more would not help on a route over an island");
+        assertEquals(7, beacons(1000, island, Kind.ROAD).size(), "more would not help on a route over an island");
 
         // Around a headland: 300 blocks east, then 700 south.
         FakeLand headland = new FakeLand(1) {
@@ -521,9 +550,50 @@ class NetworkPlannerTest {
         for (int k = 0; k <= 1000; k += 4) {
             points.add(new Point(Math.min(k, 300) + 0.5, Math.max(0, k - 300) + 0.5, FakeLand.SEA, FakeLand.SEA, k == 0 || k == 1000 ? Kind.ROAD : Kind.FERRY));
         }
-        List<Marker> around = Marker.along(points, Road.sections(points), headland, Settings.DEFAULT);
-        assertTrue(around.size() > 5 && around.size() <= 1000 / 64, "beacons: " + around.size());
+        List<Marker> around = markers(points, headland);
+        assertTrue(around.size() > 7 && around.size() <= 1000 / 64 + 1, "beacons: " + around.size());
         assertTrue(around.stream().anyMatch(m -> m.x() > 290 && m.z() < 10), "one at the corner: " + around);
+    }
+
+    @Test
+    void beaconsStayOutOfTheWayOfBoats() {
+        // The road ends on a spit three blocks wide, so there is no room for a beacon on land beside it.
+        FakeLand spit = new FakeLand(1) {
+            @Override public Column column(int x, int z) { return x <= 0 && Math.abs(z) <= 1 ? new Column(SEA, SEA) : new Column(SEA - 20, SEA); }
+            @Override public String biome(int x, int y, int z) { return "minecraft:ocean"; }
+        };
+        List<Point> points = new ArrayList<>();
+        for (int x = -40; x <= 400; x += 4) {
+            points.add(new Point(x + 0.5, 0.5, FakeLand.SEA, FakeLand.SEA + 0.5, x <= 0 ? Kind.ROAD : Kind.FERRY));
+        }
+        List<Road.Dock> docks = Shaper.docks(points, spit, Settings.DEFAULT);
+        assertEquals(1, docks.size());
+        Marker first = new MarkerPlanner(points, docks, List.of(), (x, z) -> true, spit, Settings.DEFAULT).plan().getFirst();
+        int end = docks.getFirst().pier().cells().stream().mapToInt(Pier.Cell::x).max().orElseThrow();
+        assertTrue(Math.hypot(first.x(), first.z()) < 10, "at the end of the road: " + first);
+        assertTrue(Math.abs(first.z()) >= 4 || first.x() > end + 6, "in front of or on the pier, which ends at " + end + ": " + first);
+    }
+
+    @Test
+    void shortGapsNeedNoMarkersAndLongerOnesGetTwo() {
+        FakeLand land = new FakeLand(1) {
+            @Override public Column column(int x, int z) { return new Column(70, 70); }
+            @Override public String biome(int x, int y, int z) { return "minecraft:swamp"; }
+        };
+        // Blocks between the last point of one road and the first of the next.
+        int[][] gaps = {{8, 0}, {20, 0}, {24, 2}, {48, 2}, {60, 3}, {150, 5}};
+        for (int[] gap : gaps) {
+            List<Point> points = new ArrayList<>();
+            for (int x = -40; x <= gap[0] + 40; x += 4) {
+                points.add(new Point(x + 0.5, 0.5, 70, 70, x <= 0 || x >= gap[0] ? Kind.ROAD : Kind.GAP));
+            }
+            List<Marker> all = markers(points, land);
+            assertEquals(gap[1], all.size(), "over " + gap[0] + " blocks: " + all);
+            if (!all.isEmpty()) {
+                assertTrue(all.getFirst().x() > 0 && all.getFirst().x() <= 7 && Math.abs(all.getFirst().z()) <= 4, "ahead of the road: " + all.getFirst());
+                assertTrue(all.getLast().x() < gap[0] && all.getLast().x() >= gap[0] - 7, "before the next road: " + all.getLast());
+            }
+        }
     }
 
     @Test
@@ -541,7 +611,7 @@ class NetworkPlannerTest {
             int y = land.column(x, 0).surfaceY();
             points.add(new Point(x + 0.5, 0.5, y, y, x == 0 || x == 320 ? Kind.ROAD : Kind.GAP));
         }
-        List<Marker> markers = Marker.along(points, Road.sections(points), land, Settings.DEFAULT);
+        List<Marker> markers = markers(points, land);
         assertTrue(markers.size() > 14, "markers: " + markers.size());
         for (Marker m : markers) {
             assertTrue(m.x() <= 100 || m.x() >= 124, "in the hole: " + m);
@@ -565,5 +635,84 @@ class NetworkPlannerTest {
             }
         }
         assertEquals(List.of(), errors);
+    }
+
+    private static Settings settings(int maxLinkLength, int maxLinks, int ford, int ferry, int dock, int beacons, int lanterns, int denseLanterns) {
+        Settings d = Settings.DEFAULT;
+        return new Settings(maxLinkLength, maxLinks, d.waypointsAbove(), ford, ferry, dock, d.minPiece(), beacons, lanterns, denseLanterns, d.excludedBiomes());
+    }
+
+    /** The outermost values the config accepts must not break what holds for the standard ones. */
+    @Test
+    void theNetworkStaysSoundWithUnusualSettings() {
+        List<Settings> unusual = List.of(settings(500, 1, 0, 0, 0, 48, 8, 8), settings(1500, 6, 96, 4000, 256, 512, 256, 256),
+            settings(8000, 6, 48, 2000, 128, 192, 48, 16));
+        for (Settings settings : unusual) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(3), settings);
+            List<Road> roads = new ArrayList<>(links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList());
+            planner.villagesIn(-SIZE, -SIZE, SIZE, SIZE).forEach(v -> planner.dockRoad(v).ifPresent(roads::add));
+            for (Road road : roads) {
+                assertWalkable(road.heights().all());
+                for (int i = 0; i < road.points().size(); i += 9) {
+                    Point p = road.points().get(i);
+                    assertTrue(planner.roadsNear((int) Math.floor(p.x()), (int) Math.floor(p.z()), 16, 0).contains(road), "not found at " + p);
+                }
+            }
+            assertNoCrossings(roads);
+        }
+    }
+
+    /** Roads may only touch where one of them begins, which is how a side road leaves another one. Returns how often they do. */
+    private static int assertNoCrossings(List<Road> roads) {
+        int forks = 0;
+        for (int k = 0; k < roads.size(); k++) {
+            for (Road other : roads.subList(k + 1, roads.size())) {
+                List<Point> a = roads.get(k).points(), b = other.points();
+                for (int i = 1; i < a.size(); i++) for (int j = 1; j < b.size(); j++) {
+                    if (Math.abs(a.get(i).x() - b.get(j).x()) > 10 || Math.abs(a.get(i).z() - b.get(j).z()) > 10) continue;
+                    double[] at = NetworkPlanner.meeting(xz(a.get(i - 1)), xz(a.get(i)), xz(b.get(j - 1)), xz(b.get(j)));
+                    if (at == null) continue;
+                    assertTrue(List.of(a.getFirst(), a.getLast(), b.getFirst(), b.getLast()).stream().anyMatch(p -> Math.hypot(p.x() - at[0], p.z() - at[1]) < 0.01),
+                        roads.get(k).link() + " crosses " + other.link());
+                    forks++;
+                }
+            }
+        }
+        return forks;
+    }
+
+    @Test
+    void roadsThatShareAStreetEndForkWithoutCrossing() {
+        for (int ends = 1; ends <= 2; ends++) {
+            int count = ends;
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(3) {
+                @Override public Optional<Village> village(Cell cell) {
+                    return super.village(cell).map(v -> new Village(v.type(), v.chunkX(), v.chunkZ(), v.bounds(), v.pieces(), v.streetEnds().subList(0, count)));
+                }
+            }, settings(4000, 6, 48, 2000, 128, 192, 48, 16));
+            int forks = assertNoCrossings(links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList());
+            assertTrue(forks > 5, "forks: " + forks);
+        }
+    }
+
+    @Test
+    void markersAndDocksCanBeSwitchedOff() {
+        double ferries = 0;
+        for (long seed = 1; seed <= 8; seed++) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), settings(4000, 3, 48, 2000, 0, 0, 0, 0));
+            List<Road> roads = links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList();
+            assertTrue(roads.stream().anyMatch(r -> r.length(Kind.GAP) > 100));
+            ferries += roads.stream().mapToDouble(r -> r.length(Kind.FERRY)).max().orElse(0);
+            assertEquals(0, roads.stream().mapToInt(r -> r.markers().size()).sum());
+            assertTrue(planner.villagesIn(-SIZE, -SIZE, SIZE, SIZE).stream().noneMatch(v -> planner.dockRoad(v).isPresent()));
+        }
+        assertTrue(ferries > 200, "ferries: " + ferries);
+        // Without fords and ferries, no road crosses water at all.
+        NetworkPlanner dry = new NetworkPlanner(new FakeLand(5), settings(4000, 3, 0, 0, 0, 0, 0, 0));
+        List<Road> onLand = links(dry).parallelStream().map(dry::road).flatMap(Optional::stream).toList();
+        assertTrue(!onLand.isEmpty() && onLand.stream().allMatch(r -> r.length(Kind.FORD) + r.length(Kind.FERRY) == 0));
+        // Fords still work without ferries.
+        NetworkPlanner fords = new NetworkPlanner(new FakeLand(5), settings(4000, 3, 48, 0, 0, 0, 0, 0));
+        assertTrue(links(fords).parallelStream().map(fords::road).flatMap(Optional::stream).anyMatch(r -> r.length(Kind.FORD) > 0));
     }
 }

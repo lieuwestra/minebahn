@@ -32,8 +32,8 @@ Not included:
 5. **Usable.** On land and through fords, a player can walk or ride without jumping. The only gaps are ferry crossings and excluded biomes.
 6. **Excluded biomes stay wild.** In jungle and swamp the plugin only places small markers (D13, D22).
 7. **Vanilla level of detail.** Compare against village streets and small vanilla structures (D8).
-8. **Off the main thread.** No noticeable tick lag. The acceptable slowdown of chunk generation is set after the first benchmark.
-9. **Fails safely.** If planning fails, the chunk generates without the road and the problem is logged.
+8. **Off the main thread.** No noticeable tick lag. Generating land takes at most 10% longer on average (*proposed*; measured: 6%).
+9. **Fails safely.** If planning or building fails, the chunk generates without that road and the problem is logged.
 10. **Sparse network.** At most three links per village, apart from the exception in D14, and no crossings (D15).
 11. **Follows the server.** Village spacing is read from the server, not hard-coded. No roads if structures are turned off.
 
@@ -75,54 +75,28 @@ The excluded-biome rule wins over the others: a ford or dock that would fall in 
 | `TerrainOracle` | The only code using server internals: village positions, ground height, biome |
 | `NetworkPlanner` | Which villages are linked, which get an ocean dock, and the route of every road. Uses `RouteSearch` and `Shaper` |
 | `RoadIndex` | Finds the roads at a chunk and plans the surroundings ahead |
-| `WorldSettings` | The copy of the generation settings kept with each world (D9) |
-| `RouteCache` | Memory and disk cache of planned routes; safe to delete (D9) |
+| `WorldSettings` | Reads the config, and the copy kept with each world (D9) |
+| `RouteStore` | Planned routes on disk; safe to delete (D9) |
+| `Memo` | Planned routes in memory, up to a limit |
 | `RoadPopulator` | Places blocks in new chunks; must be thread safe |
-| `Commands` | Admin commands |
+| `RoadWorlds` | Switches roads on for a world and holds its parts together |
+| `RoadsCommand` | The `/roads` command |
 
 Everything that plans uses no Minecraft classes, so they can be unit tested and drawn as map images without a server.
 
-## Draft configuration
+## Configuration
 
-The material mixes are *proposed*; the other values are agreed defaults. A world uses the values from its first start; later edits only affect new worlds.
+All settings, their limits and what they do are described in the config file itself: [config.yml](../src/main/resources/config.yml). A world uses the values from its first start (D9, D23); later edits only affect new worlds.
 
-```yaml
-worlds: [world]
-network:
-  max-link-length: 4000      # blocks, straight line
-  waypoints-above: 2000      # longer links pass through failed candidates (D17)
-  max-links-per-village: 3
-  excluded-biomes:
-    - minecraft:jungle
-    - minecraft:sparse_jungle
-    - minecraft:bamboo_jungle
-    - minecraft:swamp
-    - minecraft:mangrove_swamp
-water:
-  max-ford-width: 48         # wider crossings get ferry docks
-  max-ferry-length: 2000     # no road if a crossing is wider
-  village-dock-distance: 128 # from village edge to ocean shore
-markers:                     # distance in blocks (D22)
-  water: 192                 # halved among icebergs
-  open: 48                   # swamp, sparse jungle
-  dense: 16                  # jungle, bamboo jungle, mangrove swamp
-road:
-  width: 3
-  materials:                 # biome group -> weighted blocks
-    default:  { dirt_path: 7, coarse_dirt: 2, gravel: 1 }   # also taiga and savanna
-    sand:     { smooth_sandstone: 7, sandstone: 2, cut_sandstone: 1 }
-    badlands: { smooth_red_sandstone: 7, red_sandstone: 2, cut_red_sandstone: 1 }
-    snowy:    { gravel: 7, packed_mud: 2, cobblestone: 1 }
-    rocky:    { gravel: 7, cobblestone: 2, stone: 1 }
-```
+## Commands
 
-## Draft commands
+For operators, or anyone with the permission `minebahn.admin`.
 
 | Command | Purpose |
 |---|---|
-| `/roads info` | Villages and links near you |
-| `/roads map [radius]` | Export the planned network as an image |
-| `/roads stats` | Planning times and cache use |
+| `/roads info` | The nearest road, and the nearest villages with their links |
+| `/roads map [radius]` | Draws the planned network as an image, up to 5000 blocks around you |
+| `/roads stats` | Planning times, stored routes, and how often chunk generation had to wait |
 
 ## Feasibility
 
@@ -135,4 +109,4 @@ The main risks were tested in milestone 1 and the approach works. Results, measu
 3. **Basic roads:** done on 2026-12-29. Images and checks are in [PLACEMENT.md](PLACEMENT.md).
 4. **Good roads:** done on 2026-12-29. Pictures and checks are in [ROADS.md](ROADS.md).
 5. **Water:** done on 2026-12-29. Pictures and checks are in [WATER.md](WATER.md). Markers were added after it, see [MARKERS.md](MARKERS.md).
-6. **Release:** cache, per-world settings, config, commands, performance check with pregeneration.
+6. **Release:** done on 2026-12-30. Speed and checks are in [RELEASE.md](RELEASE.md).

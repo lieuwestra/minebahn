@@ -5,10 +5,15 @@ plugins {
 }
 
 group = "dev.minebahn"
-version = "0.1.0-SNAPSHOT"
+version = "1.0.0"
 
 repositories {
     mavenCentral()
+}
+
+// Checks that run on a real server. They form a plugin of their own, so nothing of them is in the released jar.
+val probe: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
 }
 
 dependencies {
@@ -23,9 +28,29 @@ java {
 }
 
 tasks {
-    compileJava {
+    withType<JavaCompile> {
         options.encoding = "UTF-8"
         options.release = 25
+    }
+    // The same source gives the same jar, byte for byte.
+    withType<AbstractArchiveTask> {
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
+    processResources {
+        val version = project.version
+        inputs.property("version", version)
+        filesMatching("plugin.yml") { expand("version" to version) }
+    }
+    val probeJar by registering(Jar::class) {
+        archiveBaseName = "minebahn-probe"
+        from(probe.output)
+    }
+    jar {
+        from("LICENSE")
+    }
+    assemble {
+        dependsOn(probeJar)
     }
     test {
         useJUnitPlatform()

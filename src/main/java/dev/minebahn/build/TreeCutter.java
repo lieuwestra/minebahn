@@ -29,12 +29,15 @@ final class TreeCutter {
     private final WorldInfo world;
     private final LimitedRegion region;
     private final Set<String> excludedBiomes;
+    private final Set<Column> keep;
     private final Set<Column> uncovered = new LinkedHashSet<>();
 
-    TreeCutter(WorldInfo world, LimitedRegion region, Set<String> excludedBiomes) {
+    /** @param keep columns with a marker: its post is made of logs too, but does not belong to the tree beside it */
+    TreeCutter(WorldInfo world, LimitedRegion region, Set<String> excludedBiomes, Set<Column> keep) {
         this.world = world;
         this.region = region;
         this.excludedBiomes = excludedBiomes;
+        this.keep = keep;
     }
 
     static boolean isTrunk(Material m) {
@@ -98,7 +101,7 @@ final class TreeCutter {
                             continue;
                         }
                         Material m = type(next);
-                        if (trunk ? isTrunk(m) : isFoliage(m)) {
+                        if (trunk ? isTrunk(m) && !keep.contains(new Column(next.x, next.z)) : isFoliage(m)) {
                             seen.add(next);
                             open.add(next);
                         }

@@ -47,16 +47,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
- * Milestone 1 feasibility test. Compares predictions with what the server really generates.
- * Started with {@code -Dminebahn.probe=villages,terrain,network,timing,populator}; stops the server when done.
+ * Compares predictions and plans with what the server really generates.
+ * Started with {@code -Dminebahn.probe=} and one or more parts, see {@link #run}; stops the server when done.
  */
 public final class FeasibilityProbe implements Listener {
-
-    /**
-     * Worlds the "roads" part creates; they get roads like a normal world would.
-     * With {@code -Dminebahn.vanilla} they get none, which shows how much vanilla differs from itself.
-     */
-    public static final Set<String> ROAD_WORLDS = System.getProperty("minebahn.vanilla") != null ? Set.of() : Set.of("probe_with", "probe_reverse");
 
     private final JavaPlugin plugin;
     private final Set<String> parts;
@@ -89,7 +83,13 @@ public final class FeasibilityProbe implements Listener {
         part("network", this::network);
         part("populator", this::populator);
         part("columns", this::columns);
+        part("half", this::half);
+        part("crash", () -> {
+            half();
+            Runtime.getRuntime().halt(1);
+        });
         part("roads", this::roads);
+        part("pregen", this::pregenerate);
         part("tour", () -> new Tour(world, oracle, pool, this::say).run(Integer.getInteger("minebahn.map", 1500)));
         say("DONE");
         plugin.getServer().getScheduler().runTask(plugin, () -> plugin.getServer().shutdown());
@@ -336,6 +336,73 @@ public final class FeasibilityProbe implements Listener {
     }
 
     // ---- the same land with and without roads --------------------------------------------------------
+
+    /** Generates about half of the area of a site and returns in the middle of the work. After a restart, the "roads" part does the rest. */
+    private void half() throws Exception {
+        int size = Integer.getInteger("minebahn.size", 24);
+        NetworkPlanner planner = new NetworkPlanner(oracle, Settings.DEFAULT);
+        World reverse = onMain(() -> new WorldCreator("probe_reverse").seed(world.getSeed()).createWorld());
+        AtomicInteger done = new AtomicInteger();
+        int all = 0;
+        for (String site : System.getProperty("minebahn.site", "links").split(",")) {
+            int[] middle = site(planner, site);
+            int x0 = (middle[0] >> 4) - size / 2, z0 = (middle[1] >> 4) - size / 2;
+            for (int x = 0; x < size; x++) for (int z = 0; z < size; z++) {
+                all++;
+                reverse.getChunkAtAsync(x0 + x, z0 + z, true).thenRun(done::incrementAndGet);
+            }
+        }
+        while (done.get() < all / 2) Thread.sleep(5);
+        say("half: stopping with %d of %d chunks finished", done.get(), all);
+    }
+
+    // ---- a large area at once, as a tool for pregeneration does -------------------------------------
+
+    /** Generates the same squares with and without roads in turn. Asks for a limited number of chunks at a time. */
+    private void pregenerate() throws Exception {
+        int size = Integer.getInteger("minebahn.size", 24);
+        World without = onMain(() -> new WorldCreator("probe_without").seed(world.getSeed()).createWorld());
+        World with = onMain(() -> new WorldCreator("probe_with").seed(world.getSeed()).createWorld());
+        pregenerate(without, 3000, 3000, 20); // warm up
+        pregenerate(with, 3000, 3000, 20);
+        double plain = 0, roads = 0;
+        int number = 0;
+        for (String site : System.getProperty("minebahn.site", "0/0").split(",")) {
+            String[] at = site.split("/");
+            int x0 = Integer.parseInt(at[0]) >> 4, z0 = Integer.parseInt(at[1]) >> 4;
+            boolean roadsFirst = number++ % 2 == 1;
+            double a = roadsFirst ? pregenerate(with, x0, z0, size) : pregenerate(without, x0, z0, size);
+            double b = roadsFirst ? pregenerate(without, x0, z0, size) : pregenerate(with, x0, z0, size);
+            plain += roadsFirst ? b : a;
+            roads += roadsFirst ? a : b;
+            System.gc();
+            long memory = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20;
+            say("pregen: %s, %d chunks: %.1f s without roads, %.1f s with; %d MB of memory in use", site, size * size, roadsFirst ? b : a, roadsFirst ? a : b, memory);
+        }
+        say("pregen: in total %.1f s without roads, %.1f s with, %.1f%% more", plain, roads, 100 * (roads / plain - 1));
+        onMain(() -> plugin.getServer().dispatchCommand(plugin.getServer().getConsoleSender(), "roads stats"));
+        Thread.sleep(200);
+    }
+
+    private double pregenerate(World target, int x0, int z0, int size) throws Exception {
+        var room = new java.util.concurrent.Semaphore(100);
+        AtomicLong slowest = new AtomicLong(), last = new AtomicLong();
+        var watch = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+            long now = System.nanoTime(), before = last.getAndSet(now);
+            if (before != 0) slowest.accumulateAndGet(now - before, Math::max);
+        }, 1, 1);
+        long t = System.nanoTime();
+        List<CompletableFuture<?>> all = new ArrayList<>();
+        for (int x = 0; x < size; x++) for (int z = 0; z < size; z++) {
+            room.acquire();
+            all.add(target.getChunkAtAsync(x0 + x, z0 + z, true).whenComplete((chunk, e) -> room.release()));
+        }
+        CompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).get(240, TimeUnit.SECONDS);
+        double time = (System.nanoTime() - t) / 1e9;
+        watch.cancel();
+        say("pregen: %s %d chunks in %.1f s; longest time between two ticks %d ms", target.getName(), size * size, time, slowest.get() / 1_000_000);
+        return time;
+    }
 
     /** Checks one or more places, separated by commas. They share their worlds, which take longest to start. */
     private void roads() throws Exception {

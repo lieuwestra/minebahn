@@ -1,13 +1,16 @@
 name: Minebahn
-version: '0.1.0-SNAPSHOT'
+version: '${version}'
 main: dev.minebahn.Minebahn
 api-version: '26.3'
 load: STARTUP
 description: Connects villages with roads during world generation.
 commands:
   roads:
-    description: Shows the planned road network.
-    usage: /<command> map [radius]
+    description: Shows the road network.
+    usage: |
+      /<command> info - the nearest road and villages
+      /<command> map [radius] - draws the network around you
+      /<command> stats - planning times and stored routes
     permission: minebahn.admin
 permissions:
   minebahn.admin:

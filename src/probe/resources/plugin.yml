@@ -1,0 +1,7 @@
+name: MinebahnProbe
+version: '1'
+main: dev.minebahn.probe.ProbePlugin
+api-version: '26.3'
+load: STARTUP
+depend: [Minebahn]
+description: Checks Minebahn on a real server. For development only; stops the server when done.

@@ -2,11 +2,11 @@
 import json, pathlib, re, shutil, sys
 
 NAMES = {
-    'first marker, sea': 'From the shore to the first beacon at sea', 'next marker, sea': 'On a beacon raft, looking at the next beacon',
-    'first marker, ice': 'From the shore to a beacon on ice', 'next marker, ice': 'At a beacon on ice, looking at the next',
-    'first marker, jungle': 'Road stops at a jungle, first marker ahead', 'next marker, jungle': 'At a jungle marker, looking at the next',
-    'first marker, swamp': 'Road stops at a swamp, first marker ahead', 'next marker, swamp': 'At a swamp marker, looking at the next',
-    'first marker, mangrove': 'Road stops at a mangrove swamp, first marker ahead', 'next marker, mangrove': 'At a mangrove marker, looking at the next',
+    'end of the road, sea': 'Beacon at the dock', 'next marker, sea': 'At a beacon, looking at the next beacon',
+    'end of the road, ice': 'Beacon where the road stops at ice', 'next marker, ice': 'At a beacon on ice, looking at the next',
+    'end of the road, jungle': 'Marker where the road stops at a jungle', 'next marker, jungle': 'At a jungle marker, looking at the next',
+    'end of the road, swamp': 'Marker where the road stops at a swamp', 'next marker, swamp': 'At a swamp marker, looking at the next',
+    'end of the road, mangrove': 'Marker where the road stops at a mangrove swamp', 'next marker, mangrove': 'At a mangrove marker, looking at the next',
     'village with': 'Village with the most roads', 'fork': 'Fork', 'sharpest turn': 'Sharpest turn out of a village (steep hill ahead)', 'tallest climb': 'Steepest climb', 'deepest cut': 'Deepest cut',
     'highest fill': 'Deepest hole crossed', 'longest plank deck': 'Longest plank deck',
     'widest ford': 'Widest ford', 'nearest ford': 'Ford close to spawn', 'village dock': 'Dock of a village at the ocean',
@@ -24,7 +24,7 @@ version = {'pack': {'description': 'Minebahn road examples', 'min_format': [121,
 (pack / 'pack.mcmeta').write_text(json.dumps(version))
 
 lines = (server / 'tour.txt').read_text().splitlines()
-lines.sort(key=lambda line: 0 if 'marker' in line.split(' | ')[0] else 1 if 'snowy' in line else 2)
+lines.sort(key=lambda line: 0 if re.match(r'tour: (end of the road|next marker)', line) else 1 if 'snowy' in line else 2)
 menu = [{'text': '\nMinebahn examples (click one, or /function tour:menu to see this again)', 'color': 'gold'}]
 for i, line in enumerate(lines, 1):
     what = line.removeprefix('tour: ').split(' | ')[0]

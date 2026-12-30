@@ -1,8 +1,12 @@
 package dev.minebahn.terrain;
 
+import com.mojang.serialization.JsonOps;
+import dev.minebahn.plan.Memo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.util.RandomSource;
@@ -38,11 +42,16 @@ import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import org.bukkit.World;
 import org.bukkit.craftbukkit.CraftWorld;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.TreeMap;
 import java.util.function.BiFunction;
 
 /** The only class that uses server internals (decision D2). */
@@ -67,9 +76,11 @@ public final class PaperTerrainOracle implements TerrainOracle {
     private final RandomSpreadStructurePlacement placement;
     private final BiomeManager biomes;
     private final List<StructureSet> obstacleSets;
-    private final Map<ObstacleKey, Optional<Box>> obstacles = new ConcurrentHashMap<>();
-    /** Predicted villages by the chunk they start in, for reshaping the land around them. */
-    private final Map<ChunkPos, StructureStart> starts = new ConcurrentHashMap<>();
+    private final Memo<ObstacleKey, Optional<Box>> obstacles = new Memo<>(5_000, this::findObstacle);
+    /** Predicted villages with their type, by the chunk they start in. */
+    private final Memo<ChunkPos, Optional<Start>> starts = new Memo<>(200, this::findStart);
+
+    private record Start(StructureSet.StructureSelectionEntry entry, StructureStart start) {}
 
     public PaperTerrainOracle(World world) {
         level = ((CraftWorld) world).getHandle();
@@ -89,6 +100,60 @@ public final class PaperTerrainOracle implements TerrainOracle {
         biomes = new BiomeManager(
             generator.getBiomeSource().createUncachedResolver(state.randomState()),
             BiomeManager.obfuscateSeed(level.getSeed()));
+    }
+
+    /**
+     * Changes whenever anything changes that the answers of this class depend on: the seed, the kind of world,
+     * the Minecraft version, data packs that change world generation, and structure seeds in the server's own settings.
+     *
+     * @param dataPacks from {@link #dataPacks}
+     */
+    public String fingerprint(String dataPacks) throws IOException {
+        var json = ChunkGenerator.CODEC.encodeStart(RegistryOps.create(JsonOps.INSTANCE, level.registryAccess()), generator)
+            .getOrThrow(IOException::new);
+        List<String> placements = new ArrayList<>();
+        // Where a few candidates of every kind of structure lie shows its spacing and seed.
+        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+            if (set.value().placement() instanceof RandomSpreadStructurePlacement spread) {
+                StringBuilder text = new StringBuilder(spread.spacing() + " " + spread.separation());
+                for (int k = 1; k <= 3; k++) {
+                    text.append(' ').append(spread.getPotentialStructureChunk(state.getLevelSeed(), k * spread.spacing(), -k * spread.spacing()));
+                }
+                placements.add(text.toString());
+            }
+        }
+        placements.sort(null);
+        MessageDigest hash = sha256();
+        hash.update((level.getServer().getServerVersion() + " " + level.getSeed() + " " + json + " " + placements + " " + dataPacks).getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(hash.digest());
+    }
+
+    /**
+     * Identifies the data packs that change world generation. Only right while the server starts: later changes to data
+     * packs are visible here at once, but only count for world generation after a restart.
+     */
+    public static String dataPacks() throws IOException {
+        MessageDigest hash = sha256();
+        for (String folder : new String[]{"worldgen", "structure", "tags/worldgen", "dimension", "dimension_type"}) {
+            var files = new TreeMap<>(MinecraftServer.getServer().getResourceManager().listResources(folder, id -> true));
+            for (var file : files.entrySet()) {
+                if (!file.getValue().sourcePackId().equals("vanilla")) {
+                    hash.update(file.getKey().toString().getBytes(StandardCharsets.UTF_8));
+                    try (InputStream in = file.getValue().open()) {
+                        hash.update(in.readAllBytes());
+                    }
+                }
+            }
+        }
+        return HexFormat.of().formatHex(hash.digest());
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // every Java has it
+        }
     }
 
     @Override
@@ -115,14 +180,12 @@ public final class PaperTerrainOracle implements TerrainOracle {
 
     @Override
     public Optional<Village> village(Cell cell) {
-        return pick(cell, (entry, pos) -> Optional.of(start(entry, pos)).filter(StructureStart::isValid)
-            .map(start -> Map.entry(entry, start)))
-            .filter(found -> found.getKey().structure().is(StructureTags.VILLAGE))
-            .map(found -> {
-                starts.put(found.getValue().getChunkPos(), found.getValue());
-                return found;
-            })
-            .map(found -> describe(found.getKey(), found.getValue()));
+        return starts.get(candidateChunk(cell)).map(found -> describe(found.entry, found.start));
+    }
+
+    private Optional<Start> findStart(ChunkPos chunk) {
+        return pick(villageSet.value(), placement, chunk, (entry, pos) -> Optional.of(start(entry, pos)).filter(StructureStart::isValid)
+            .map(start -> new Start(entry, start))).filter(found -> found.entry.structure().is(StructureTags.VILLAGE));
     }
 
     /** Mirrors ChunkGenerator.createStructures: weighted picks until one variant accepts the location. */
@@ -241,18 +304,20 @@ public final class PaperTerrainOracle implements TerrainOracle {
             int size = spread.spacing() * 16;
             for (int x = Math.floorDiv(minX - OBSTACLE_REACH, size); x <= Math.floorDiv(maxX + OBSTACLE_REACH, size); x++) {
                 for (int z = Math.floorDiv(minZ - OBSTACLE_REACH, size); z <= Math.floorDiv(maxZ + OBSTACLE_REACH, size); z++) {
-                    ObstacleKey key = new ObstacleKey(i, x, z);
-                    obstacles.computeIfAbsent(key, k -> {
-                        ChunkPos pos = spread.getPotentialStructureChunk(
-                            state.getLevelSeed(), k.cellX() * spread.spacing(), k.cellZ() * spread.spacing());
-                        return pick(set, spread, pos, (entry, at) -> Optional.of(start(entry, at)).filter(StructureStart::isValid))
-                            .map(start -> box(start.getBoundingBox()))
-                            .filter(b -> b.maxY() > column((b.minX() + b.maxX()) / 2, (b.minZ() + b.maxZ()) / 2).groundY() - BURIED);
-                    }).filter(b -> b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ).ifPresent(found::add);
+                    obstacles.get(new ObstacleKey(i, x, z)).filter(b -> b.maxX() >= minX && b.minX() <= maxX && b.maxZ() >= minZ && b.minZ() <= maxZ).ifPresent(found::add);
                 }
             }
         }
         return found;
+    }
+
+    private Optional<Box> findObstacle(ObstacleKey key) {
+        StructureSet set = obstacleSets.get(key.set);
+        var spread = (RandomSpreadStructurePlacement) set.placement();
+        ChunkPos pos = spread.getPotentialStructureChunk(state.getLevelSeed(), key.cellX * spread.spacing(), key.cellZ * spread.spacing());
+        return pick(set, spread, pos, (entry, at) -> Optional.of(start(entry, at)).filter(StructureStart::isValid))
+            .map(start -> box(start.getBoundingBox()))
+            .filter(b -> b.maxY() > column((b.minX() + b.maxX()) / 2, (b.minZ() + b.maxZ()) / 2).groundY() - BURIED);
     }
 
     /**
@@ -266,8 +331,8 @@ public final class PaperTerrainOracle implements TerrainOracle {
 
     @Override
     public Column column(int x, int z, Village village) {
-        StructureStart start = starts.get(new ChunkPos(village.chunkX(), village.chunkZ()));
-        return column(x, z, start == null ? Beardifier.EMPTY : shaping(start, new ChunkPos(x >> 4, z >> 4)));
+        return column(x, z, starts.get(new ChunkPos(village.chunkX(), village.chunkZ()))
+            .map(found -> shaping(found.start, new ChunkPos(x >> 4, z >> 4))).orElse(Beardifier.EMPTY));
     }
 
     /** Mirrors Beardifier.forStructuresInChunk, which needs generated chunks. */

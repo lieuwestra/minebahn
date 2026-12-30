@@ -1,7 +1,7 @@
 # Decisions
 
 Each entry gives the decision, its status, and the options that were weighed.
-**Accepted** means confirmed by the project owner. **Proposed** means still open to confirmation. Dates: all entries so far are from 2026-12-29.
+**Accepted** means confirmed by the project owner. **Proposed** means still open to confirmation. Dates: D1 to D21 are from 2026-12-29, D22 to D24 from 2026-12-30.
 When a decision changes later, keep the old entry, mark it *Superseded*, and link the new one.
 
 | # | Question | Decision | Status |
@@ -27,7 +27,9 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Accepted, with the changes in D20 |
 | D20 | Village exits, humps and decks | Straight out of the street; no needless ups and downs; decks only where nearly level | Accepted |
 | D21 | Shape of fords and docks | Fords one block deep on a gravel bed; docks are small slab piers at right angles | Accepted |
-| D22 | Markers where no road is built | Signal fires on water and ice, stone pillars in jungle, lantern posts in swamp | Agreed that there are markers; designs and distances Proposed |
+| D22 | Markers where no road is built | Signal fires on water and ice, stone pillars in jungle, lantern posts in swamp; the first and last directly at the end of the road | Accepted |
+| D23 | Settings, stored routes and memory | Both kept in the world's own folder; stored routes recognise changes themselves; memory use has a limit | Proposed |
+| D24 | Licence | MIT | Accepted |
 
 ## D1: Target version
 
@@ -257,9 +259,7 @@ Docks:
 
 ## D22: Markers where no road is built
 
-**Decision (owner):** routes get markers where they have no road: in swamps, in jungles and on the ocean. Fewer are needed where the view is good; on the ocean one every 12 chunks, so that the next is in sight at the default render distance. The designs were left open.
-
-**Proposed:** the designs and distances below.
+**Decision (owner):** routes get markers where they have no road: in swamps, in jungles and on the ocean. Fewer are needed where the view is good; on the ocean one every 12 chunks, so that the next is in sight at the default render distance. The designs were left open; the owner accepted the ones below after seeing them in the game, with one change: the first and last marker must stand directly at the end of the road.
 
 | Where | Marker | Distance |
 |---|---|---|
@@ -272,10 +272,30 @@ Docks:
 
 - Rafts are bamboo in warm water, spruce in cold water and oak elsewhere.
 - The 16 blocks come from a measurement: in generated jungle and mangrove, a lantern was in sight in about 80% of places at 16 blocks and in 20 to 40% at 32. In an open swamp it was 92% at 48.
-- Crossings up to about 120 blocks wide get no beacon, because the other side is in sight. The first and last beacon stand closer to the shore, because a dock is harder to see than a fire. Where a headland blocks the view, beacons stand closer together.
-- Where a ferry crossing ends in a jungle or swamp there is no dock, so a marker stands at the shore.
+- **At the end of a road**, the marker stands on the nearest suitable place, usually 4 or 5 blocks from the last bit of road. In jungle and swamp that is straight ahead, so players walk towards it. At water it is on the shore beside the dock. It never stands on a road, on a pier, in front of a pier where boats leave, or against a house. Where the shore has no room, it floats beside the pier.
+- The other markers are spread evenly between those two. Where a headland blocks the view, beacons stand closer together.
+- No markers where the other side is in sight anyway: crossings up to about 120 blocks wide, and strips of jungle or swamp up to 16 blocks.
+- Where a ferry crossing ends in a jungle or swamp there is no dock, so a marker stands at the shore. A lantern is harder to see than a fire, so the nearest beacon is closer to it.
 - The place of a marker comes from the plan alone. Stepping aside for trees was tried and dropped: vanilla places jungle trees differently depending on the order in which chunks generate, so the markers moved too.
 - A tree is only removed if it stands exactly where the marker goes. Leaves and bamboo are cleared up to 2 blocks around the lantern.
+- Since milestone 6, the distances are settings, and 0 switches a kind of marker off.
+
+## D23: Settings, stored routes and memory
+
+**Proposed:** chosen while building milestone 6, within D9.
+
+| Choice | Reason |
+|---|---|
+| The copy of the settings lies in the world's own folder, not with the plugin | It is copied and deleted together with the world |
+| A world whose settings cannot be read gets no roads, with an error in the log | Roads with guessed settings would not fit the existing ones |
+| Stored routes are thrown away when the plugin, the settings, the seed, the Minecraft version, or a data pack that changes world generation is different | Nobody has to remember to clear anything, and stored routes can never give another result than fresh ones |
+| Plans that were not used for a while are forgotten | Memory use no longer grows with the explored area. A forgotten plan is read from disk |
+| The width of the road is not a setting, unlike the first draft of the configuration | Docks, forks and the way roads join a street are all made for 3 blocks |
+| The checks that run on a server are a separate plugin | The released plugin holds no test code |
+
+## D24: Licence
+
+**Decision (owner):** the MIT licence. Anyone may use, change and share the plugin, as long as the licence text stays with it. The text is in [LICENSE](../LICENSE) and inside the released jar.
 
 ## Alternatives to building this
 

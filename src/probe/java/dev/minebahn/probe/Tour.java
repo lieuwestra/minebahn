@@ -149,7 +149,7 @@ final class Tour {
         }
     }
 
-    /** Views from a marker, or from the end of a road, to the next marker. */
+    /** Views along a road to the marker at its end, and from a marker to the next. */
     private void markers(Road road, int cx, int cz) {
         List<Marker> all = road.markers();
         for (int i = 0; i < all.size(); i++) {
@@ -164,15 +164,18 @@ final class Tour {
                 continue;
             }
             for (Road.Section s : road.sections()) {
-                for (int end : new int[]{s.from(), s.to()}) {
-                    Point p = road.points().get(end);
-                    boolean beside = end > 0 && road.points().get(end - 1).kind() != p.kind() || end < road.points().size() - 1 && road.points().get(end + 1).kind() != p.kind();
-                    if (s.kind() != Kind.ROAD || !beside || far(p.x(), p.z(), m.x(), m.z()) > (kind.equals("sea") || kind.equals("ice") ? 150 : 45)) continue;
-                    if (all.stream().anyMatch(o -> far(p.x(), p.z(), o.x(), o.z()) < far(p.x(), p.z(), m.x(), m.z()))) continue;
-                    view("first marker, " + kind, near, jump(p, lamp[0] + 0.5, lamp[1], lamp[2] + 0.5));
+                List<Marker> own = Road.built(s.kind()) ? List.of() : road.markers(s);
+                if (own.isEmpty()) continue;
+                for (int side : new int[]{-1, 1}) {
+                    int end = side < 0 ? s.from() - 1 : s.to() + 1, from = end;
+                    if (end < 0 || end >= road.points().size() || road.points().get(end).kind() != Kind.ROAD || !m.equals(side < 0 ? own.getFirst() : own.getLast())) continue;
+                    while (Math.abs(from - end) < 4 && from + side >= 0 && from + side < road.points().size() && road.points().get(from + side).kind() == Kind.ROAD) from += side;
+                    if (from != end) view("end of the road, " + kind, near, jump(road.points().get(from), lamp[0] + 0.5, lamp[1], lamp[2] + 0.5));
                 }
             }
-            int[] next = i + 1 < all.size() ? lamp(all.get(i + 1)) : null, stand = next == null ? null : stand(m, lamp);
+            Marker after = i + 1 < all.size() ? all.get(i + 1) : null;
+            boolean together = after != null && road.sections().stream().anyMatch(s -> !Road.built(s.kind()) && road.markers(s).containsAll(List.of(m, after)));
+            int[] next = together ? lamp(after) : null, stand = next == null ? null : stand(m, lamp);
             if (stand != null && far(lamp[0], lamp[2], next[0], next[2]) < 200) {
                 view("next marker, " + kind, near, String.format(Locale.ROOT, "/tp @s %.1f %d %.1f facing %.1f %.1f %.1f",
                     stand[0] + 0.5, stand[1], stand[2] + 0.5, next[0] + 0.5, next[1] + 0.5, next[2] + 0.5));

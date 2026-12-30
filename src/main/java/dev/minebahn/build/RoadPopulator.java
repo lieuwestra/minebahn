@@ -19,11 +19,14 @@ import org.bukkit.generator.BlockPopulator;
 import org.bukkit.generator.LimitedRegion;
 import org.bukkit.generator.WorldInfo;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * Places road blocks while a chunk generates. Called from several threads at once, so it keeps no state of its own.
@@ -71,18 +74,31 @@ public final class RoadPopulator extends BlockPopulator {
 
     private final RoadIndex index;
     private final Set<String> excludedBiomes;
+    private final Map<Palette.Group, Mix> surfaces;
+    private final BiConsumer<String, Throwable> onFailure;
 
-    public RoadPopulator(RoadIndex index, Set<String> excludedBiomes) {
+    /** @param surfaces the blocks of the road surface for every group of biomes */
+    public RoadPopulator(RoadIndex index, Set<String> excludedBiomes, Map<Palette.Group, Mix> surfaces, BiConsumer<String, Throwable> onFailure) {
         this.index = index;
         this.excludedBiomes = excludedBiomes;
+        this.surfaces = Map.copyOf(surfaces);
+        this.onFailure = onFailure;
     }
 
     @Override
     public void populate(WorldInfo world, Random unused, int chunkX, int chunkZ, LimitedRegion region) {
-        Work work = index.at(chunkX, chunkZ);
-        if (work.isEmpty()) {
-            return;
+        try {
+            Work work = index.at(chunkX, chunkZ);
+            if (!work.isEmpty()) {
+                build(world, chunkX, chunkZ, region, work);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // Without this, the server would stop: it cannot go on without the chunk.
+            onFailure.accept("The road at " + chunkX * 16 + " " + chunkZ * 16 + " in " + world.getName() + " is incomplete", e);
         }
+    }
+
+    private void build(WorldInfo world, int chunkX, int chunkZ, LimitedRegion region, Work work) {
         int x0 = chunkX * 16, z0 = chunkZ * 16;
         Map<Spot, Hit> hits = new HashMap<>();
         for (Piece piece : work.pieces()) {
@@ -92,9 +108,11 @@ public final class RoadPopulator extends BlockPopulator {
         }
         hits.entrySet().removeIf(e -> work.mustKeep(e.getKey().x, e.getKey().z) || excluded(region, e.getKey().x, e.getValue().y(), e.getKey().z));
         Map<Spot, Deck> decks = new HashMap<>();
-        Set<Road> roads = new HashSet<>();
+        Set<Road> roads = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<TreeCutter.Column> posts = new HashSet<>();
         for (Piece piece : work.pieces()) {
             if (roads.add(piece.road())) {
+                piece.road().markers().forEach(m -> posts.add(new TreeCutter.Column(m.x(), m.z())));
                 for (Road.Dock dock : piece.road().docks()) {
                     for (Pier.Cell cell : dock.pier().cells()) {
                         if (cell.x() >= x0 - OVERHANG && cell.x() < x0 + 16 + OVERHANG && cell.z() >= z0 - OVERHANG && cell.z() < z0 + 16 + OVERHANG
@@ -105,17 +123,18 @@ public final class RoadPopulator extends BlockPopulator {
                 }
             }
         }
-        new Chunk(world, region, hits, decks, x0, z0).build();
-        MarkerBuilder markers = new MarkerBuilder(world, region, x0, z0);
+        new Chunk(world, region, hits, decks, posts, x0, z0).build();
+        MarkerBuilder markers = new MarkerBuilder(world, region, x0, z0, (x, z) -> {
+            Hit hit = hits.get(new Spot(x, z));
+            return hit != null && hit.distance <= EDGE || decks.containsKey(new Spot(x, z)) || work.mustKeep(x, z);
+        });
         for (Marker marker : work.markers()) {
-            if (!work.mustKeep(marker.x(), marker.z())) {
-                markers.build(marker);
-            }
+            markers.build(marker);
         }
     }
 
     private static boolean built(Point p) {
-        return p.kind() == Kind.ROAD || p.kind() == Kind.FORD;
+        return Road.built(p.kind());
     }
 
     /** Finds the block columns on and beside this piece of road and remembers the closest place on the road for each. */
@@ -152,14 +171,14 @@ public final class RoadPopulator extends BlockPopulator {
         private final TreeCutter trees;
         private final Map<Spot, Land> before = new HashMap<>();
 
-        Chunk(WorldInfo world, LimitedRegion region, Map<Spot, Hit> hits, Map<Spot, Deck> decks, int x0, int z0) {
+        Chunk(WorldInfo world, LimitedRegion region, Map<Spot, Hit> hits, Map<Spot, Deck> decks, Set<TreeCutter.Column> posts, int x0, int z0) {
             this.world = world;
             this.region = region;
             this.hits = hits;
             this.decks = decks;
             this.x0 = x0;
             this.z0 = z0;
-            trees = new TreeCutter(world, region, excludedBiomes);
+            trees = new TreeCutter(world, region, excludedBiomes, posts);
         }
 
         void build() {
@@ -441,7 +460,7 @@ public final class RoadPopulator extends BlockPopulator {
         }
 
         private Material surface(Spot spot, Palette palette) {
-            return palette.surface(chance(spot, 2));
+            return surfaces.get(palette.group()).pick(chance(spot, 2));
         }
 
         private double chance(Spot spot, int salt) {

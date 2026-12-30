@@ -12,6 +12,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 
 /** Finds the pieces of road at a chunk. Works per small square of chunks and plans the surroundings ahead. */
@@ -25,6 +28,9 @@ public final class RoadIndex {
 
     /** This many regions in every direction are planned ahead: 256 blocks. */
     private static final int AHEAD = 4;
+
+    /** Waiting at least this long for a plan counts as waiting: 5 ms. */
+    private static final long NOTICEABLE = 5_000_000;
 
     /** The part of a road between two neighbouring points. */
     public record Piece(Road road, int to) {
@@ -62,9 +68,15 @@ public final class RoadIndex {
     private final NetworkPlanner planner;
     private final Executor background;
     private final BiConsumer<String, Throwable> onFailure;
-    private final Memo<Key, Map<Key, Work>> regions = new Memo<>(this::plan);
-    private final Set<Key> asked = ConcurrentHashMap.newKeySet();
-    private final Set<Key> planned = ConcurrentHashMap.newKeySet();
+    /** Enough for the surroundings of about 50 players in different places. */
+    private final Memo<Key, Region> regions = new Memo<>(4_000, this::plan);
+    /** Regions that a background thread will plan soon. */
+    private final Set<Key> waiting = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger waits = new AtomicInteger();
+    private final AtomicLong waited = new AtomicLong(), longest = new AtomicLong();
+
+    /** @param asked whether the surroundings are being planned already */
+    private record Region(Map<Key, Work> chunks, AtomicBoolean asked) {}
 
     public RoadIndex(NetworkPlanner planner, Executor background, BiConsumer<String, Throwable> onFailure) {
         this.planner = planner;
@@ -74,24 +86,45 @@ public final class RoadIndex {
 
     /** Waits for the plan if it is not ready yet. */
     public Work at(int chunkX, int chunkZ) {
-        Key region = new Key(Math.floorDiv(chunkX, REGION), Math.floorDiv(chunkZ, REGION));
-        Map<Key, Work> work = regions.get(region);
-        if (asked.add(region)) {
+        Key key = new Key(Math.floorDiv(chunkX, REGION), Math.floorDiv(chunkZ, REGION));
+        long start = System.nanoTime();
+        Region region = regions.get(key);
+        long time = System.nanoTime() - start;
+        if (time > NOTICEABLE) {
+            waits.incrementAndGet();
+            waited.addAndGet(time);
+            longest.accumulateAndGet(time, Math::max);
+        }
+        if (!region.asked.getAndSet(true)) {
             for (int ring = 1; ring <= AHEAD; ring++) {
                 for (int dx = -ring; dx <= ring; dx++) {
                     for (int dz = -ring; dz <= ring; dz++) {
-                        Key next = new Key(region.x + dx, region.z + dz);
-                        if (Math.max(Math.abs(dx), Math.abs(dz)) == ring && planned.add(next)) {
-                            background.execute(() -> regions.get(next));
+                        Key next = new Key(key.x + dx, key.z + dz);
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) == ring && !regions.knows(next) && waiting.add(next)) {
+                            background.execute(() -> {
+                                waiting.remove(next);
+                                regions.get(next);
+                            });
                         }
                     }
                 }
             }
         }
-        return work.getOrDefault(new Key(chunkX, chunkZ), Work.NONE);
+        return region.chunks.getOrDefault(new Key(chunkX, chunkZ), Work.NONE);
     }
 
-    private Map<Key, Work> plan(Key region) {
+    /** How often chunk generation had to wait for a plan. Times are in seconds. */
+    public record Stats(int waits, double total, double longest) {}
+
+    public Stats stats() {
+        return new Stats(waits.get(), waited.get() / 1e9, longest.get() / 1e9);
+    }
+
+    private Region plan(Key region) {
+        return new Region(find(region), new AtomicBoolean());
+    }
+
+    private Map<Key, Work> find(Key region) {
         Map<Key, Work> out = new HashMap<>();
         try {
             for (Road road : planner.roadsNear(region.x * REGION * 16, region.z * REGION * 16, REGION * 16, MARGIN)) {

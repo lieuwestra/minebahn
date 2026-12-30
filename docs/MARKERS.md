@@ -8,6 +8,19 @@ Date: 2026-12-30. Paper 26.3 build 278. Routes across water, ice, jungle and swa
 
 From left to right: a pillar in a jungle, a lantern post in a mangrove swamp, a beacon in a warm ocean and a beacon in a frozen ocean. The pictures are drawn from blocks in real generated chunks, without trees.
 
+## At the end of a road
+
+![Three markers at the end of a road](maps/markers-road-end.png)
+
+Every stretch without a road has a marker directly at both ends of the road. From left to right: a post where a road stops at a swamp, a beacon beside a ferry dock, and one that floats beside the pier of a village, because the houses leave no room on the shore.
+
+| Check | Result |
+|---|---|
+| Distance from the end of the road to its marker, 84 road ends on 2 maps of 8000 x 8000 blocks | Usually 4 blocks, 95% within 7, at most 7.4 |
+| Marker in sight while walking the last 24 blocks of the road, 12 road ends in generated land | 11 of 12; at one swamp, trees hide it until the end |
+| Markers on a road, on a pier or against a house | 0 |
+| Water in front of the pier free for boats, 6 docks | All |
+
 ## Can players see the next one?
 
 A test followed the line of sight through the generated blocks, from every marker to the next and back. "Close by" means a player may step up to 4 blocks sideways or 6 blocks ahead.
@@ -31,7 +44,7 @@ A test followed the line of sight through the generated blocks, from every marke
 | Planned markers that were built | All |
 | Markers in another place when chunks generate in reverse order | 0 |
 | Marker blocks different in reverse order | At most a stair at the foot of a pillar, where vanilla placed a tree differently |
-| Furthest distance between two stops on open water, on 8 maps | 192 blocks |
+| Furthest distance between two stops on open water, on 3 maps | 186 blocks |
 | Jungle or swamp changed away from markers | Only what vanilla itself changes when the chunk order differs |
 | Roads, fords and docks | Unchanged |
 | Time to generate 576 chunks | 11.7 s with the plugin and 9.2 s without; it was 11.6 s and 9.4 s before the markers |

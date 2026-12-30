@@ -98,8 +98,9 @@ final class MarkerCheck {
                 }
             }
             for (Road.Section s : r.sections()) {
-                if (s.kind() == Kind.ROAD || s.kind() == Kind.FORD) continue;
+                if (Road.built(s.kind())) continue;
                 look(r, s, distances, seen);
+                ends(r, s);
             }
         }
         views();
@@ -155,17 +156,8 @@ final class MarkerCheck {
     /** Looks both ways between neighbouring stops. */
     private void look(Road r, Road.Section s, Map<String, List<Double>> distances, Map<String, int[]> seen) {
         List<Stop> stops = new ArrayList<>();
-        List<Marker> own = r.markers().stream().filter(m -> {
-            for (int i = s.from(); i <= s.to(); i++) {
-                Road.Point p = r.points().get(i);
-                if (Math.abs(p.x() - m.x()) <= 8 && Math.abs(p.z() - m.z()) <= 8) return true;
-            }
-            return false;
-        }).toList();
-        if (own.isEmpty()) return;
-        if (s.from() > 0) stops.add(end(r.points().get(s.from() - 1)));
+        List<Marker> own = r.markers(s);
         for (Marker m : own) stops.add(road.contains(m.x(), m.z(), 16) ? stop(lamp(road, m)) : null);
-        if (s.to() < r.points().size() - 1) stops.add(end(r.points().get(s.to() + 1)));
         for (int i = 1; i < stops.size(); i++) {
             Stop a = stops.get(i - 1), b = stops.get(i);
             if (a == null || b == null) continue;
@@ -173,13 +165,46 @@ final class MarkerCheck {
             distances.computeIfAbsent(what, k -> new ArrayList<>()).add(Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)));
             int[] n = seen.computeIfAbsent(what, k -> new int[4]);
             for (Stop[] pair : new Stop[][]{{a, b}, {b, a}}) {
-                if (!pair[1].lamp) continue; // only markers are made to be seen
                 n[0]++;
                 if (sees(pair[0], pair[1], 0)) n[1]++;
                 else if (sees(pair[0], pair[1], 4)) n[2]++;
                 else if (s.kind() != Kind.GAP && java.util.stream.IntStream.of(6, 12, 18).anyMatch(up ->
                     sees(pair[0], new Stop(pair[1].x, pair[1].y + up, pair[1].z, pair[1].eye, true), 4))) n[3]++;
             }
+        }
+    }
+
+    /** The first and last marker must stand directly at the end of the road, in sight of players who come along it, and never on it. */
+    private void ends(Road r, Road.Section s) {
+        List<Marker> own = r.markers(s);
+        for (boolean start : new boolean[]{true, false}) {
+            int at = start ? s.from() - 1 : s.to() + 1, back = start ? -1 : 1;
+            if (own.isEmpty() || at < 0 || at >= r.points().size() || !Road.built(r.points().get(at).kind())) continue;
+            Road.Point end = r.points().get(at);
+            Marker marker = start ? own.getFirst() : own.getLast();
+            if (!road.contains(marker.x(), marker.z(), 16) || !road.contains((int) Math.floor(end.x()), (int) Math.floor(end.z()), 16)) continue;
+            Lamp lamp = lamp(road, marker);
+            if (lamp == null) continue;
+            int seen = 0, looks = 0;
+            for (int k = 1; k <= 6; k++) {
+                int i = at + back * k;
+                if (i < 0 || i >= r.points().size() || !Road.built(r.points().get(i).kind())) break;
+                Stop from = end(r.points().get(i));
+                if (from == null) break;
+                looks++;
+                if (sees(from, stop(lamp), 0)) seen++;
+            }
+            out.say("roads: marker at the end of a road, %s at %d %d %d: %.1f blocks from the end, %.1f higher than the road, foot %s, in sight from %d of %d places on the road", s.kind(),
+                lamp.x, lamp.y, lamp.z, Math.hypot(lamp.x + 0.5 - end.x(), lamp.z + 0.5 - end.z()), stop(lamp).eye - 1.6 - end.y(), under(lamp), seen, looks);
+        }
+        for (Marker m : own) {
+            Lamp lamp = road.contains(m.x(), m.z(), 16) ? lamp(road, m) : null;
+            if (lamp == null) continue;
+            double least = roads.stream().flatMap(o -> o.points().stream()).filter(p -> Road.built(p.kind()))
+                .mapToDouble(p -> Math.hypot(lamp.x + 0.5 - p.x(), lamp.z + 0.5 - p.z())).min().orElse(99);
+            boolean pier = roads.stream().flatMap(o -> o.docks().stream()).flatMap(d -> d.pier().cells().stream()).anyMatch(c -> Math.max(Math.abs(c.x() - lamp.x), Math.abs(c.z() - lamp.z)) <= 1);
+            if (least < (m.type() == Marker.Type.POST ? 2.4 : 3.4) || pier) // the lantern of a post hangs one block away from it
+                out.say("roads: FAIL marker on a road or pier at %d %d %d, %.1f from the road", lamp.x, lamp.y, lamp.z, least);
         }
     }
 

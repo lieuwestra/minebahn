@@ -1,5 +1,8 @@
 package dev.minebahn.plan;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -133,6 +136,32 @@ public final class Heights {
             out.add((int) h);
         }
         return out;
+    }
+
+    void write(DataOutputStream out) throws IOException {
+        out.writeInt(start.length);
+        for (int i : start) {
+            out.writeInt(i);
+        }
+        for (short h : half) {
+            out.writeShort(h);
+        }
+    }
+
+    static Heights read(DataInputStream in) throws IOException {
+        int points = in.readInt();
+        if (points < 1 || points > in.available()) {
+            throw new IOException("Impossible length " + points);
+        }
+        int[] start = new int[points];
+        for (int i = 0; i < points; i++) {
+            start[i] = in.readInt();
+        }
+        short[] half = new short[Math.clamp(start[points - 1], 0, in.available())];
+        for (int i = 0; i < half.length; i++) {
+            half[i] = in.readShort();
+        }
+        return new Heights(half, start);
     }
 
     @Override

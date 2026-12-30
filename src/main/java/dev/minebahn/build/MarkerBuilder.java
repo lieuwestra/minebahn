@@ -33,6 +33,11 @@ final class MarkerBuilder {
     private static final int SUNK = 4;
     private static final int TALL = 5;
 
+    /** Where a road, a pier or a house is. */
+    interface Taken {
+        boolean at(int x, int z);
+    }
+
     private record Place(int x, int z) {
         Place to(BlockFace side) { return new Place(x + side.getModX(), z + side.getModZ()); }
     }
@@ -51,29 +56,31 @@ final class MarkerBuilder {
     private final WorldInfo world;
     private final LimitedRegion region;
     private final int x0, z0;
+    private final Taken taken;
     /** Unlike the one for roads, this one may take away a tree in a jungle, but only if it stands exactly where the marker goes. */
     private final TreeCutter trees;
     private final Map<Place, Land> lands = new HashMap<>();
 
-    MarkerBuilder(WorldInfo world, LimitedRegion region, int x0, int z0) {
+    MarkerBuilder(WorldInfo world, LimitedRegion region, int x0, int z0, Taken taken) {
         this.world = world;
         this.region = region;
         this.x0 = x0;
         this.z0 = z0;
-        trees = new TreeCutter(world, region, Set.of());
+        this.taken = taken;
+        trees = new TreeCutter(world, region, Set.of(), Set.of());
     }
 
     void build(Marker marker) {
         lands.clear(); // an earlier marker may have changed the land
         BlockFace ahead = marker.dirX() > 0 ? BlockFace.EAST : marker.dirX() < 0 ? BlockFace.WEST : marker.dirZ() > 0 ? BlockFace.SOUTH : BlockFace.NORTH;
         Wood wood = Wood.of(marker.biome());
-        if (marker.type() == Marker.Type.BEACON) {
-            beacon(new Place(marker.x(), marker.z()), ahead, wood);
+        Place at = place(marker);
+        if (at == null || land(at).y() <= world.getMinHeight()) {
             return;
         }
-        Place at = solid(marker);
         Land land = land(at);
-        if (land.y() <= world.getMinHeight()) {
+        if (marker.type() == Marker.Type.BEACON) {
+            beacon(at, ahead, wood);
             return;
         }
         if (land.water() != RoadPopulator.NONE && land.water() - land.y() > Marker.WADE) {
@@ -181,24 +188,39 @@ final class MarkerBuilder {
 
     // ---- looking at the land ---------------------------------------------------------------------------------
 
-    /** The planned place, unless a ravine or cave took the ground away there: then the closest place in this chunk that still has it. */
-    private Place solid(Marker marker) {
+    /**
+     * The planned place, unless a ravine or cave took the ground away there: then the closest place in this chunk that still has it.
+     * The plan already keeps markers away from their own road; this also covers every other road. Null if all is taken.
+     */
+    private Place place(Marker marker) {
         Place best = new Place(marker.x(), marker.z());
-        if (top(land(best)) >= marker.ground() - SUNK) {
+        boolean open = open(best);
+        if (open && top(land(best)) >= marker.ground() - SUNK) {
             return best;
         }
         int nearest = Integer.MAX_VALUE;
-        Place found = best;
+        Place found = open ? best : null;
         for (int x = x0 + CLEARING; x < x0 + 16 - CLEARING; x++) {
             for (int z = z0 + CLEARING; z < z0 + 16 - CLEARING; z++) {
                 int far = (x - best.x) * (x - best.x) + (z - best.z) * (z - best.z);
-                if (far < nearest && Math.abs(top(land(new Place(x, z))) - marker.ground()) <= SUNK) {
+                if (far < nearest && open(new Place(x, z)) && Math.abs(top(land(new Place(x, z))) - marker.ground()) <= SUNK) {
                     nearest = far;
                     found = new Place(x, z);
                 }
             }
         }
         return found;
+    }
+
+    private boolean open(Place at) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (taken.at(at.x + dx, at.z + dz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean isLand(Material block) {
