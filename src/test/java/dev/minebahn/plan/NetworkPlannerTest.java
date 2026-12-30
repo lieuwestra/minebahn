@@ -390,4 +390,180 @@ class NetworkPlannerTest {
         });
         assertTrue(hills < flat, "with hills: " + hills);
     }
+
+    // ---- fords and docks (decision D21) --------------------------------------------------------------------
+
+    @Test
+    void fordsAreOneBlockDeepAndWalkable() {
+        int fords = 0, high = 0;
+        for (long seed = 1; seed <= 4; seed++) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), Settings.DEFAULT);
+            for (Road road : links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList()) {
+                assertWalkable(road.heights().all());
+                List<Point> p = road.points();
+                for (int i = 1; i < p.size(); i++) {
+                    if (p.get(i).kind() != Kind.FORD) continue;
+                    fords++;
+                    assertTrue(p.get(i).y() >= FakeLand.SEA - 1, "bed at " + p.get(i));
+                    if (p.get(i).y() > FakeLand.SEA - 1) high++; // a street so close that the road cannot get down in time
+                }
+            }
+        }
+        assertTrue(fords > 10 && high <= fords / 10, "ford points: " + fords + ", too high: " + high);
+    }
+
+    @Test
+    void docksReachDeepWaterAtTheHeightOfTheRoad() {
+        int docks = 0;
+        Set<Integer> sizes = new LinkedHashSet<>();
+        for (long seed = 1; seed <= 8; seed++) {
+            FakeLand land = new FakeLand(seed);
+            NetworkPlanner planner = new NetworkPlanner(land, Settings.DEFAULT);
+            List<Road> roads = new ArrayList<>(links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList());
+            planner.villagesIn(-SIZE, -SIZE, SIZE, SIZE).forEach(v -> planner.dockRoad(v).ifPresent(roads::add));
+            for (Road road : roads) for (Road.Dock dock : road.docks()) {
+                docks++;
+                Pier pier = dock.pier();
+                sizes.add(pier.cells().size());
+                assertEquals(FakeLand.SEA, pier.water());
+                assertEquals(pier.height(), road.heightNear(dock.x(), dock.z(), 0.01), "road meets the deck");
+                int x = (int) Math.floor(dock.x()), z = (int) Math.floor(dock.z());
+                assertTrue(pier.cells().stream().anyMatch(c -> c.x() == x && c.z() == z), "starts at the end of the road");
+                for (Pier.Cell c : pier.cells()) {
+                    assertTrue(Math.max(Math.abs(c.x() - x), Math.abs(c.z() - z)) <= RoadIndex.MARGIN - 4, "within reach of the chunk lookup");
+                    if (c.part() == Pier.Part.BOLLARD) assertTrue(land.column(c.x(), c.z()).waterDepth() >= 2);
+                }
+                assertTrue(pier.cells().stream().filter(c -> c.part() == Pier.Part.BOLLARD).count() >= 2);
+            }
+        }
+        assertTrue(docks > 10, "docks: " + docks);
+        assertTrue(sizes.size() > 1, "different shapes: " + sizes);
+    }
+
+    // ---- markers where no road is built (decision D22) ------------------------------------------------------
+
+    @Test
+    void markersLeadThroughJungleAndAcrossWideWater() {
+        int beacons = 0, pillars = 0, inSight = 0;
+        for (long seed = 1; seed <= 8; seed++) {
+            NetworkPlanner planner = new NetworkPlanner(new FakeLand(seed), Settings.DEFAULT);
+            for (Road road : links(planner).parallelStream().map(planner::road).flatMap(Optional::stream).toList()) {
+                List<Marker> left = new ArrayList<>(road.markers());
+                for (Road.Section s : road.sections()) {
+                    if (s.kind() == Kind.ROAD || s.kind() == Kind.FORD) continue;
+                    // Lanterns stand on or a little beside a point of the route.
+                    double limit = s.kind() == Kind.GAP ? Settings.DEFAULT.lanternDistanceDense() + 5 * Shaper.SPACING + 14 : 192;
+                    List<double[]> stops = new ArrayList<>();
+                    if (s.from() > 0) stops.add(xz(road.points().get(s.from() - 1)));
+                    for (int i = s.from(); i <= s.to(); i++) {
+                        Point p = road.points().get(i);
+                        for (Marker m : List.copyOf(left)) {
+                            if (Math.abs(m.x() + 0.5 - p.x()) > 7 || Math.abs(m.z() + 0.5 - p.z()) > 7) continue;
+                            left.remove(m);
+                            stops.add(new double[]{m.x() + 0.5, m.z() + 0.5});
+                            if (s.kind() == Kind.GAP) {
+                                pillars++;
+                                assertEquals(Marker.Type.PILLAR, m.type());
+                                for (int at : new int[]{m.x(), m.z()}) assertTrue(Math.floorMod(at, 16) >= 2 && Math.floorMod(at, 16) <= 13, "fits in its chunk: " + m);
+                            } else {
+                                beacons++;
+                                assertEquals(Marker.Type.BEACON, m.type());
+                                for (int at : new int[]{m.x(), m.z()}) assertTrue(Math.floorMod(at, 16) >= 1 && Math.floorMod(at, 16) <= 14, "fits in its chunk: " + m);
+                            }
+                        }
+                    }
+                    if (s.to() < road.points().size() - 1) stops.add(xz(road.points().get(s.to() + 1)));
+                    if (stops.size() == 2) inSight++;
+                    for (int i = 1; i < stops.size(); i++) {
+                        double dx = stops.get(i)[0] - stops.get(i - 1)[0], dz = stops.get(i)[1] - stops.get(i - 1)[1];
+                        assertTrue(Math.sqrt(dx * dx + dz * dz) <= limit, "too far apart: " + Math.sqrt(dx * dx + dz * dz) + " " + s);
+                    }
+                }
+                assertEquals(List.of(), left, "markers where a road is built");
+            }
+        }
+        assertTrue(beacons > 0 && pillars > 20 && inSight > 0, "beacons " + beacons + ", pillars " + pillars + ", none needed " + inSight);
+    }
+
+    /** A straight crossing between two shores, {@code width} blocks wide. */
+    private static List<Marker> beacons(int width, FakeLand land) {
+        List<Point> points = new ArrayList<>();
+        for (int x = -8; x <= width + 8; x += 4) {
+            points.add(new Point(x + 0.5, 0.5, FakeLand.SEA, FakeLand.SEA, x <= 0 || x >= width ? Kind.ROAD : Kind.FERRY));
+        }
+        return Marker.along(points, Road.sections(points), land, Settings.DEFAULT);
+    }
+
+    @Test
+    void openWaterGetsAsFewBeaconsAsCanBeSeenFromEachOther() {
+        FakeLand sea = new FakeLand(1) {
+            @Override public Column column(int x, int z) { return new Column(SEA - 20, SEA); }
+        };
+        assertEquals(0, beacons(60, sea).size());
+        assertEquals(0, beacons(124, sea).size());
+        assertEquals(1, beacons(200, sea).size());
+        assertEquals(2, beacons(400, sea).size());
+        assertEquals(5, beacons(1000, sea).size());
+        // The shores are harder to see than a fire, so they are closer to the first and last one.
+        List<Marker> two = beacons(400, sea);
+        assertTrue(two.getFirst().x() < two.getLast().x() - two.getFirst().x());
+
+        FakeLand island = new FakeLand(1) {
+            @Override public Column column(int x, int z) { return x > 480 && x < 500 ? new Column(80, 80) : new Column(SEA - 20, SEA); }
+        };
+        assertEquals(5, beacons(1000, island).size(), "more would not help on a route over an island");
+
+        // Around a headland: 300 blocks east, then 700 south.
+        FakeLand headland = new FakeLand(1) {
+            @Override public Column column(int x, int z) { return x < 290 && z > 10 ? new Column(80, 80) : new Column(SEA - 20, SEA); }
+        };
+        List<Point> points = new ArrayList<>();
+        for (int k = 0; k <= 1000; k += 4) {
+            points.add(new Point(Math.min(k, 300) + 0.5, Math.max(0, k - 300) + 0.5, FakeLand.SEA, FakeLand.SEA, k == 0 || k == 1000 ? Kind.ROAD : Kind.FERRY));
+        }
+        List<Marker> around = Marker.along(points, Road.sections(points), headland, Settings.DEFAULT);
+        assertTrue(around.size() > 5 && around.size() <= 1000 / 64, "beacons: " + around.size());
+        assertTrue(around.stream().anyMatch(m -> m.x() > 290 && m.z() < 10), "one at the corner: " + around);
+    }
+
+    @Test
+    void lanternsAvoidHolesAndSteepPlaces() {
+        // A jungle with a hole of 24 blocks across, and a cliff.
+        FakeLand land = new FakeLand(1) {
+            @Override public Column column(int x, int z) {
+                int y = x > 100 && x < 124 ? 30 : x > 200 ? 90 : 70;
+                return new Column(y, y);
+            }
+            @Override public String biome(int x, int y, int z) { return y < 40 ? "minecraft:dripstone_caves" : "minecraft:jungle"; }
+        };
+        List<Point> points = new ArrayList<>();
+        for (int x = 0; x <= 320; x += 4) {
+            int y = land.column(x, 0).surfaceY();
+            points.add(new Point(x + 0.5, 0.5, y, y, x == 0 || x == 320 ? Kind.ROAD : Kind.GAP));
+        }
+        List<Marker> markers = Marker.along(points, Road.sections(points), land, Settings.DEFAULT);
+        assertTrue(markers.size() > 14, "markers: " + markers.size());
+        for (Marker m : markers) {
+            assertTrue(m.x() <= 100 || m.x() >= 124, "in the hole: " + m);
+            assertTrue(m.x() < 199 || m.x() > 202, "at the cliff: " + m);
+            assertEquals(land.column(m.x(), m.z()).surfaceY(), m.ground());
+        }
+    }
+
+    @Test
+    void everyMarkerIsBuiltByExactlyOneChunk() {
+        NetworkPlanner planner = new NetworkPlanner(new FakeLand(5), Settings.DEFAULT);
+        List<Throwable> errors = new ArrayList<>();
+        RoadIndex index = new RoadIndex(planner, Runnable::run, (what, why) -> errors.add(why));
+        List<Marker> markers = links(planner).stream().map(planner::road).flatMap(Optional::stream).flatMap(r -> r.markers().stream())
+            .filter(m -> Math.abs(m.x()) < 1000 && Math.abs(m.z()) < 1000).toList();
+        assertTrue(markers.size() > 5, "markers: " + markers.size());
+        for (Marker m : markers) {
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                long found = index.at((m.x() >> 4) + dx, (m.z() >> 4) + dz).markers().stream().filter(m::equals).count();
+                assertEquals(dx == 0 && dz == 0 ? 1 : 0, found, "at " + dx + " " + dz + " of " + m);
+            }
+        }
+        assertEquals(List.of(), errors);
+    }
 }

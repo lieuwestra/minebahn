@@ -36,7 +36,12 @@ final class RoadCheck {
 
     private record Spot(int x, int z) {}
 
-    private record Middle(Spot spot, int height, int ground) {}
+    /** @param water surface of the water at a ford, or {@link #DRY} */
+    private record Middle(Spot spot, int height, int ground, int water) {
+        boolean ford() { return water != DRY && Math.floorDiv(height, 2) < water; }
+    }
+
+    private static final int DRY = Integer.MIN_VALUE;
 
     private final PaperTerrainOracle oracle;
     private final List<Road> roads;
@@ -60,9 +65,32 @@ final class RoadCheck {
     void run() {
         List<List<Middle>> sections = sections();
         villages();
+        snow();
         land(sections);
         high(sections);
+        fords(sections);
+        docks(sections);
         walk(sections);
+        new MarkerCheck(oracle, roads, plain, road, back, out).run();
+    }
+
+    /** Snow that lost the leaves it lay on, and grass that does not match the snow on it. Looks at the whole square. */
+    private void snow() {
+        int[] floating = new int[2], mismatch = new int[2];
+        int shown = 0;
+        for (int x = road.minX; x < road.minX + road.size; x++) for (int z = road.minZ; z < road.minZ + road.size; z++) {
+            int before = plain.floatingSnow(x, z), now = road.floatingSnow(x, z);
+            floating[0] += before;
+            floating[1] += now;
+            mismatch[0] += plain.snowMismatch(x, z) ? 1 : 0;
+            boolean wrong = road.snowMismatch(x, z);
+            mismatch[1] += wrong ? 1 : 0;
+            if ((now > before || wrong && !plain.snowMismatch(x, z)) && shown++ < 4) {
+                int y = road.land(x, z);
+                out.say("roads: snow at %d %d (floating %d, was %d), from %d down: %s | without roads %s", x, z, now, before, y + 12, stack(road, new Spot(x, z), y + 12, y), stack(plain, new Spot(x, z), y + 12, y));
+            }
+        }
+        out.say("roads: snow with nothing under it: %d (without roads %d); grass that does not match its snow: %d (without roads %d)", floating[1], floating[0], mismatch[1], mismatch[0]);
     }
 
     /** The blocks along the middle of every road section inside the generated square, in order. */
@@ -72,14 +100,15 @@ final class RoadCheck {
             List<Middle> now = new ArrayList<>();
             for (int i = 1; i < r.points().size(); i++) {
                 Road.Point p = r.points().get(i - 1), q = r.points().get(i);
-                boolean here = p.kind() == Road.Kind.ROAD && q.kind() == Road.Kind.ROAD;
+                boolean here = built(p) && built(q);
+                int water = p.kind() == Road.Kind.FORD ? p.ground() : q.kind() == Road.Kind.FORD ? q.ground() : DRY;
                 for (int k = 0; k < 8 && here; k++) {
                     double t = (k + 0.5) / 8;
                     Spot spot = new Spot((int) Math.floor(p.x() + (q.x() - p.x()) * t), (int) Math.floor(p.z() + (q.z() - p.z()) * t));
                     if (!road.contains(spot.x, spot.z, 16)) {
                         here = false;
                     } else if (now.isEmpty() || !now.getLast().spot.equals(spot)) {
-                        now.add(new Middle(spot, r.heights().at(i, t), p.ground()));
+                        now.add(new Middle(spot, r.heights().at(i, t), p.ground(), water));
                     }
                 }
                 if (!here || i == r.points().size() - 1) {
@@ -89,6 +118,10 @@ final class RoadCheck {
             }
         }
         return all;
+    }
+
+    private static boolean built(Road.Point p) {
+        return p.kind() == Road.Kind.ROAD || p.kind() == Road.Kind.FORD;
     }
 
     private boolean inVillage(int x, int z) {
@@ -119,7 +152,8 @@ final class RoadCheck {
     }
 
     private static boolean soil(Material m) {
-        return m == Material.DIRT || m == Material.GRASS_BLOCK || m == Material.PODZOL;
+        // Vanilla spreads moss over the land in an order that differs.
+        return m == Material.DIRT || m == Material.GRASS_BLOCK || m == Material.PODZOL || m == Material.MOSS_BLOCK || m == Material.PALE_MOSS_BLOCK;
     }
 
     /** How well the land around village houses was predicted, with and without the way the game reshapes it. */
@@ -149,6 +183,13 @@ final class RoadCheck {
         Map<Spot, Middle> middle = new HashMap<>();
         Set<Spot> beside = new HashSet<>();
         sections.forEach(s -> s.forEach(m -> middle.putIfAbsent(m.spot, m)));
+        Set<Spot> wet = new HashSet<>();
+        middle.values().stream().filter(m -> m.water != DRY).forEach(m -> {
+            for (int dx = -BESIDE; dx <= BESIDE; dx++) for (int dz = -BESIDE; dz <= BESIDE; dz++) wet.add(new Spot(m.spot.x + dx, m.spot.z + dz));
+        });
+        roads.forEach(r -> r.docks().forEach(d -> d.pier().cells().forEach(c -> {
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) beside.add(new Spot(c.x() + dx, c.z() + dz));
+        })));
         middle.keySet().forEach(c -> {
             for (int dx = -BESIDE; dx <= BESIDE; dx++) for (int dz = -BESIDE; dz <= BESIDE; dz++) beside.add(new Spot(c.x + dx, c.z + dz));
         });
@@ -185,9 +226,11 @@ final class RoadCheck {
                 }
             }
             if (inVillage(c.x, c.z) && inHouse++ < 5) out.say("roads: village piece changed at %d %d: %s at %d, before %s at %d", c.x, c.z, road.type(c.x, y, c.z), y, plain.type(c.x, was, c.z), was);
-            if (Settings.DEFAULT.excludedBiomes().contains(oracle.biome(c.x, y, c.z))) inExcluded++;
-            if (plain.water(c.x, was + 1, c.z) && !road.water(c.x, was + 1, c.z)) drained++;
-            for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            // Biomes also change with height; the road goes by the biome of its full blocks, below a slab.
+            if (Settings.DEFAULT.excludedBiomes().contains(oracle.biome(c.x, y, c.z)) && Settings.DEFAULT.excludedBiomes().contains(oracle.biome(c.x, y - 1, c.z))) inExcluded++;
+            if (!wet.contains(c) && plain.water(c.x, was + 1, c.z) && !road.water(c.x, y + 1, c.z) && !org.bukkit.Tag.WOODEN_SLABS.isTagged(road.type(c.x, y, c.z)) && !org.bukkit.Tag.LOGS.isTagged(road.type(c.x, y, c.z))) drained++;
+            // At a ford, digging next to water is intended; whether water can flow out is checked separately.
+            for (int[] d : wet.contains(c) ? new int[0][] : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
                 if (y < was && road.contains(c.x + d[0], c.z + d[1], 16) && road.water(c.x + d[0], y + 1, c.z + d[1])) { exposed++; break; }
             }
         }
@@ -199,10 +242,11 @@ final class RoadCheck {
             if (inVillage(x, z)) { inStreet++; continue; }
             int work = y - was;
             int[] list = work < 0 ? cut : fill;
-            list[Math.abs(work) == 0 ? 0 : Math.abs(work) <= 2 ? 1 : Math.abs(work) <= 6 ? 2 : Math.abs(work) <= 12 ? 3 : 4]++;
+            if (m.water == DRY) list[Math.abs(work) == 0 ? 0 : Math.abs(work) <= 2 ? 1 : Math.abs(work) <= 6 ? 2 : Math.abs(work) <= 12 ? 3 : 4]++;
             // Another road may be closer and one step higher or lower, so allow one block.
             boolean ok = false;
-            for (int k = -1; k <= 1; k++) ok |= road.type(x, top + k, z).isSolid() && road.type(x, top + k + 1, z).isAir();
+            for (int k = -1; k <= 1; k++) ok |= road.type(x, top + k, z).isSolid()
+                && (road.type(x, top + k + 1, z).isAir() || top + k + 1 <= m.water && road.water(x, top + k + 1, z));
             if (ok) asPlanned++; else {
                 wrong.merge(road.type(x, top, z) + " below " + road.type(x, top + 1, z), 1, Integer::sum);
                 if (wrong.size() < 6) out.say("roads: not as planned at %d %d: want %d, land was %d, now %d", x, z, top, was, road.land(x, z));
@@ -216,6 +260,116 @@ final class RoadCheck {
             differs, treeDiffers, snowDiffers, inHouse, inExcluded, drained, exposed, hanging, floating, floatingBefore);
     }
 
+    /** Water that would start to flow because something was changed next to it. */
+    private int leaks(Set<Spot> places, int water, String what) {
+        int found = 0;
+        for (Spot c : places) {
+            if (!road.contains(c.x, c.z, 17)) continue;
+            for (int y = water - 3; y <= water + 1; y++) {
+                if (road.type(c.x, y, c.z) != Material.WATER) continue;
+                for (int[] d : new int[][]{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}) {
+                    int x = c.x + d[0], k = y + d[1], z = c.z + d[2];
+                    if (road.type(x, k, z).isAir() && !(plain.type(x, k, z).isAir() && plain.type(c.x, y, c.z) == Material.WATER)) {
+                        if (found++ < 3) out.say("roads: water at %d %d %d would flow out at %s", c.x, y, c.z, what);
+                        break;
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private void fords(List<List<Middle>> sections) {
+        Map<String, Integer> depth = new TreeMap<>();
+        int leaks = 0, blocks = 0;
+        for (List<Middle> s : sections) {
+            for (Middle m : s) {
+                if (!m.ford()) continue;
+                blocks++;
+                int x = m.spot.x, z = m.spot.z, y = m.water;
+                String found = road.type(x, y, z) != Material.WATER ? road.data(x, y, z) instanceof org.bukkit.block.data.Waterlogged w
+                    ? w.isWaterlogged() ? "step in the water" : "dry step" : road.type(x, y, z).name()
+                    : road.type(x, y - 1, z).isSolid() ? "1 deep" : "deeper: " + road.type(x, y - 1, z);
+                depth.merge(found, 1, Integer::sum);
+                Set<Spot> around = new HashSet<>();
+                for (int dx = -BESIDE; dx <= BESIDE; dx++) for (int dz = -BESIDE; dz <= BESIDE; dz++) around.add(new Spot(x + dx, z + dz));
+                if (blocks % 6 == 1) leaks += leaks(around, y, "a ford");
+            }
+        }
+        out.say("roads: fords: %d blocks along the middle: %s; water that would flow out: %d", blocks, depth, leaks);
+    }
+
+    private void docks(List<List<Middle>> sections) {
+        for (Road r : roads) for (Road.Dock dock : r.docks()) {
+            var pier = dock.pier();
+            if (!pier.cells().stream().allMatch(c -> road.contains(c.x(), c.z(), 18))) continue;
+            int y = pier.water() + 1, missing = 0, hanging = 0;
+            Set<Spot> places = new HashSet<>();
+            Map<Spot, Integer> lane = new HashMap<>();
+            Set<String> wood = new java.util.TreeSet<>();
+            for (var c : pier.cells()) {
+                Material m = road.type(c.x(), y, c.z());
+                wood.add(m.name());
+                boolean log = org.bukkit.Tag.LOGS.isTagged(m);
+                if (!log && !org.bukkit.Tag.WOODEN_SLABS.isTagged(m)) missing++;
+                if (c.part() != dev.minebahn.plan.Pier.Part.DECK) {
+                    int k = y - 1;
+                    while (org.bukkit.Tag.LOGS.isTagged(road.type(c.x(), k, c.z()))) k--;
+                    if (!road.type(c.x(), k, c.z()).isSolid()) hanging++;
+                }
+                places.add(new Spot(c.x(), c.z()));
+                if (!log) lane.put(new Spot(c.x(), c.z()), y);
+            }
+            Set<Spot> deck = new HashSet<>(lane.keySet());
+            Spot start = new Spot((int) Math.floor(dock.x()), (int) Math.floor(dock.z()));
+            Middle onRoad = null;
+            for (List<Middle> s : sections) for (Middle m : s) {
+                int far = Math.max(Math.abs(m.spot.x - start.x), Math.abs(m.spot.z - start.z));
+                if (far > 12) continue;
+                if (far >= 8) onRoad = m;
+                for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                    lane.putIfAbsent(new Spot(m.spot.x + dx, m.spot.z + dz), Math.floorDiv(m.height, 2) + (m.height & 1));
+                }
+            }
+            int reachable = 0;
+            if (onRoad != null) {
+                Set<Spot> reached = new HashSet<>();
+                reach(onRoad.spot, lane, reached);
+                for (Spot c : deck) if (reached.contains(c)) reachable++;
+            }
+            // Where a village street ends at the water, the dock continues it.
+            double step = 9;
+            String street = "";
+            if (inVillage(start.x, start.z)) {
+                for (Spot c : deck) for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                    int x = c.x + d[0], z = c.z + d[1];
+                    if (!inVillage(x, z) || places.contains(new Spot(x, z)) && org.bukkit.Tag.WOODEN_SLABS.isTagged(road.type(x, y, z))) continue;
+                    if (!org.bukkit.Tag.WOODEN_SLABS.isTagged(road.type(c.x, y, c.z))) continue;
+                    int top = road.land(x, z);
+                    double up = Math.abs(sideHeights(x, top, z, 0, 0)[0] - y - 0.5);
+                    if (up < step) {
+                        step = up;
+                        street = road.type(x, top, z) + " at " + top;
+                    }
+                }
+                street = ", step to the street " + step + " (" + street + ")";
+            }
+            // The end of the pier is where the moorings are.
+            var ends = pier.cells().stream().filter(c -> c.part() == dev.minebahn.plan.Pier.Part.BOLLARD).toList();
+            int open = 0;
+            double ex = ends.stream().mapToInt(c -> c.x()).average().orElse(0), ez = ends.stream().mapToInt(c -> c.z()).average().orElse(0);
+            boolean alongX = Math.abs(ex - start.x) > Math.abs(ez - start.z);
+            int sx = alongX ? (int) Math.signum(ex - start.x) : 0, sz = alongX ? 0 : (int) Math.signum(ez - start.z);
+            for (int k = 1; k <= 3; k++) for (int side = -1; side <= 1; side++) {
+                int x = (int) Math.round(ex) + sx * k + sz * side, z = (int) Math.round(ez) + sz * k + sx * side;
+                if (road.water(x, y - 1, z) && road.type(x, y, z).isAir()) open++;
+            }
+            out.say("roads: dock at %d %d (%s, %d columns, %s): missing %d, posts not on the bottom %d, deck reachable from the road %d of %d, open water in front %d of 9, water that would flow out %d, touches a village %s%s",
+                start.x, start.z, r.link() == null ? "village" : "ferry", pier.cells().size(), wood, missing, hanging, reachable, deck.size(), open,
+                leaks(places, y - 1, "a dock"), pier.cells().stream().anyMatch(c -> inVillage(c.x(), c.z())), street);
+        }
+    }
+
     /** What carries the road high above the land: planks where it is almost level, stone where it is steep (decision D20). */
     private void high(List<List<Middle>> sections) {
         int planks = 0, steepPlanks = 0, stone = 0, gentleStone = 0;
@@ -223,7 +377,7 @@ final class RoadCheck {
             for (int i = 0; i < s.size(); i++) {
                 Middle m = s.get(i);
                 int x = m.spot.x, z = m.spot.z, y = Math.floorDiv(m.height, 2);
-                if (inVillage(x, z) || plain.land(x, z) >= y - 6) continue;
+                if (inVillage(x, z) || m.water != DRY || plain.land(x, z) >= y - 6) continue;
                 int rise = Math.abs(s.get(Math.min(s.size() - 1, i + 6)).height - s.get(Math.max(0, i - 6)).height);
                 Material top = road.type(x, y, z);
                 if (org.bukkit.Tag.PLANKS.isTagged(top) || org.bukkit.Tag.WOODEN_STAIRS.isTagged(top)) {

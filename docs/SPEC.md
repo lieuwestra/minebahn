@@ -13,12 +13,13 @@ Included:
 - Roads with materials by biome, gentle slopes, small cuts and fills (D7, D8)
 - Fords at short water crossings and ferry docks at long ones (D11)
 - Docks for villages near the ocean (D12)
+- Markers across water, ice, jungle and swamp, where there is no road (D22)
 - A config file and a few admin commands
 
 Not included:
 - Bridges, by design (D11)
 - Changes to existing chunks, by design (D6)
-- Tunnels, signposts, lamps, gameplay effects (D7, D10)
+- Tunnels, signposts, lamps along roads, gameplay effects (D7, D10)
 - Working ferries that move players
 - Nether, End, Folia, and Paper versions other than 26.3
 
@@ -29,7 +30,7 @@ Not included:
 3. **Villages stay intact.** Roads never cut through buildings; roads join a village at a street end, or at its edge if that cannot be predicted (D16).
 4. **Other structures stay intact.** Routes avoid them where they can be predicted.
 5. **Usable.** On land and through fords, a player can walk or ride without jumping. The only gaps are ferry crossings and excluded biomes.
-6. **Excluded biomes stay untouched.** The plugin places no blocks in jungle or swamp (D13).
+6. **Excluded biomes stay wild.** In jungle and swamp the plugin only places small markers (D13, D22).
 7. **Vanilla level of detail.** Compare against village streets and small vanilla structures (D8).
 8. **Off the main thread.** No noticeable tick lag. The acceptable slowdown of chunk generation is set after the first benchmark.
 9. **Fails safely.** If planning fails, the chunk generates without the road and the problem is logged.
@@ -53,17 +54,17 @@ Links are always planned from the same end, so the result does not depend on whi
 | Section | Where | What is built |
 |---|---|---|
 | Road | Land | Surface, foundation, cleared headroom, slabs or stairs on slopes |
-| Ford | Water up to 48 blocks wide | Bed raised to leave one block of water; gently sloped banks |
-| Ferry | Wider water | A dock at each end, nothing in between |
-| Ice | Water that freezes over (D18) | Nothing |
-| Gap | Jungle or swamp | Nothing |
+| Ford | Water up to 48 blocks wide | Bed raised to leave one block of water; gently sloped banks (D21) |
+| Ferry | Wider water | A dock at each end, beacons in between (D22) |
+| Ice | Water that freezes over (D18) | Beacons on wide crossings (D22) |
+| Gap | Jungle or swamp | Pillars or lantern posts (D22) |
 
 The excluded-biome rule wins over the others: a ford or dock that would fall in jungle or swamp is not built. Landing places outside those biomes are preferred.
 
 ### Docks
 
-- A small wooden pier: planks on log or fence posts, reaching just far enough to launch a boat
-- Wood type follows the biome; two or three simple variants chosen by seed
+- A small wooden pier: slabs on log posts, reaching just far enough to launch a boat (D21)
+- Wood type follows the biome; three simple shapes chosen by position
 - Sits just above water level and connects to the road without a jump
 - The same design serves ferry crossings and ocean villages
 
@@ -101,6 +102,10 @@ water:
   max-ford-width: 48         # wider crossings get ferry docks
   max-ferry-length: 2000     # no road if a crossing is wider
   village-dock-distance: 128 # from village edge to ocean shore
+markers:                     # distance in blocks (D22)
+  water: 192                 # halved among icebergs
+  open: 48                   # swamp, sparse jungle
+  dense: 16                  # jungle, bamboo jungle, mangrove swamp
 road:
   width: 3
   materials:                 # biome group -> weighted blocks
@@ -129,5 +134,5 @@ The main risks were tested in milestone 1 and the approach works. Results, measu
 2. **Planning:** done on 2026-12-29. Maps and results are in [PLANNING.md](PLANNING.md).
 3. **Basic roads:** done on 2026-12-29. Images and checks are in [PLACEMENT.md](PLACEMENT.md).
 4. **Good roads:** done on 2026-12-29. Pictures and checks are in [ROADS.md](ROADS.md).
-5. **Water:** fords, ferry docks, ocean village docks.
+5. **Water:** done on 2026-12-29. Pictures and checks are in [WATER.md](WATER.md). Markers were added after it, see [MARKERS.md](MARKERS.md).
 6. **Release:** cache, per-world settings, config, commands, performance check with pregeneration.

@@ -1,5 +1,6 @@
 package dev.minebahn.map;
 
+import dev.minebahn.plan.Marker;
 import dev.minebahn.plan.NetworkPlanner;
 import dev.minebahn.plan.Road;
 import dev.minebahn.plan.Road.Kind;
@@ -12,6 +13,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /** Measures what players see: how roads leave a village, needless ups and downs, and the slope of plank decks (decision D20). */
 public final class RoadQuality {
@@ -81,12 +84,78 @@ public final class RoadQuality {
                 climbs.add(new Worst(most, "%.0f at %.0f %.0f".formatted(most, p.get(where).x(), p.get(where).z())));
             }
         }
+        int fordPoints = 0, high = 0, sides = 0, piers = 0;
+        List<Worst> missing = new ArrayList<>(), atStreet = new ArrayList<>();
+        for (Road road : roads) {
+            List<Point> p = road.points();
+            piers += road.docks().size();
+            for (Road.Dock d : road.docks()) {
+                for (Node v : road.link() == null ? List.of(road.village()) : List.of(road.link().a(), road.link().b())) {
+                    for (StreetEnd end : planner.layout(v).streetEnds()) {
+                        if (Math.abs(end.pos().x() + 0.5 - d.x()) + Math.abs(end.pos().z() + 0.5 - d.z()) > 0.1) continue;
+                        double step = end.pos().y() - d.pier().water() - 0.5;
+                        atStreet.add(new Worst(Math.abs(step), "%.1f at %.0f %.0f".formatted(step, d.x(), d.z())));
+                    }
+                }
+            }
+            for (int i = 0; i < p.size(); i++) {
+                Point at = p.get(i);
+                if (at.kind() == Kind.FORD) {
+                    fordPoints++;
+                    if (at.y() != at.ground() - 1) high++;
+                }
+                for (int next = i - 1; next <= i + 1; next += 2) {
+                    if (next < 0 || next >= p.size() || at.kind() == Kind.FERRY || p.get(next).kind() != Kind.FERRY) continue;
+                    sides++;
+                    if (road.docks().stream().noneMatch(d -> d.x() == at.x() && d.z() == at.z())) {
+                        missing.add(new Worst(sides, "%.0f %.0f (%s, road %.1f above the water)".formatted(at.x(), at.z(), at.kind(), at.y() - p.get(next).ground())));
+                    }
+                }
+            }
+        }
         return List.of(
+            markers(roads),
+            "docks directly at a street end: %d; street above the deck: %s".formatted(atStreet.size(), worst(atStreet)),
+            "ford points %d, of which higher than planned %d; docks %d; ferry landings %d, of which %d without a dock: %s".formatted(fordPoints, high, piers, sides, missing.size(), worst(missing)),
             "angle between street and road up to %s degrees: %s; most: %s".formatted(Arrays.toString(ANGLES), Arrays.toString(angles), worst(bends)),
             "humps of at least %s blocks: %s in %.1f km, up and down %.0f blocks per km; highest: %s".formatted(
                 Arrays.toString(HUMPS), Arrays.toString(humps), blocks / 1000, climbed / blocks * 1000, worst(tops)),
             "points high above the land, slope up to 0.2 | 0.5 | more: %s, steepest %.2f%s".formatted(Arrays.toString(decks), steepest, steepAt),
             "longest climbs in 64 blocks of road: " + worst(climbs));
+    }
+
+    /** The parts without a road: how many there are, how long, and how far apart their markers stand. */
+    private static String markers(List<Road> roads) {
+        Map<String, List<Integer>> lengths = new TreeMap<>(), counts = new TreeMap<>();
+        Map<String, Double> widest = new TreeMap<>();
+        Map<String, Integer> biomes = new TreeMap<>();
+        for (Road road : roads) {
+            road.markers().forEach(m -> biomes.merge(m.type() + " " + m.biome().substring(m.biome().indexOf(':') + 1), 1, Integer::sum));
+            List<Point> p = road.points();
+            for (Road.Section s : road.sections()) {
+                if (s.kind() == Kind.ROAD || s.kind() == Kind.FORD) continue;
+                String kind = s.kind().name();
+                lengths.computeIfAbsent(kind, k -> new ArrayList<>()).add((s.to() - s.from() + 1) * 4);
+                List<double[]> stops = new ArrayList<>();
+                if (s.from() > 0) stops.add(new double[]{p.get(s.from() - 1).x(), p.get(s.from() - 1).z()});
+                for (Marker m : road.markers()) {
+                    if (p.subList(s.from(), s.to() + 1).stream().anyMatch(at -> Math.abs(m.x() - at.x()) <= 8 && Math.abs(m.z() - at.z()) <= 8)) stops.add(new double[]{m.x(), m.z()});
+                }
+                if (s.to() < p.size() - 1) stops.add(new double[]{p.get(s.to() + 1).x(), p.get(s.to() + 1).z()});
+                counts.computeIfAbsent(kind, k -> new ArrayList<>()).add(stops.size());
+                for (int i = 1; i < stops.size(); i++) {
+                    widest.merge(kind, Math.hypot(stops.get(i)[0] - stops.get(i - 1)[0], stops.get(i)[1] - stops.get(i - 1)[1]), Math::max);
+                }
+            }
+        }
+        StringBuilder out = new StringBuilder("markers " + biomes + ";");
+        lengths.forEach((kind, l) -> out.append(" %s: %d parts, length median %d, most %d, furthest between stops %.0f;".formatted(kind, l.size(),
+            l.stream().sorted().toList().get(l.size() / 2), l.stream().max(Integer::compare).orElse(0), widest.getOrDefault(kind, 0.0))));
+        out.append(" beacons:");
+        roads.stream().map(r -> r.markers().stream().filter(m -> m.type() == Marker.Type.BEACON).toList()).filter(l -> !l.isEmpty())
+            .forEach(l -> out.append(" [").append(l.getFirst().biome().substring(l.getFirst().biome().indexOf(':') + 1))
+                .append(l.stream().map(m -> " " + m.x() + "/" + m.z()).collect(java.util.stream.Collectors.joining())).append("]"));
+        return out.toString();
     }
 
     /** The angle between a street and the first 20 blocks of the road that continues it. */

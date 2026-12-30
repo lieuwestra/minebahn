@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -23,9 +24,12 @@ final class TreeCutter {
 
     private record Block(int x, int y, int z) {}
 
+    record Column(int x, int z) {}
+
     private final WorldInfo world;
     private final LimitedRegion region;
     private final Set<String> excludedBiomes;
+    private final Set<Column> uncovered = new LinkedHashSet<>();
 
     TreeCutter(WorldInfo world, LimitedRegion region, Set<String> excludedBiomes) {
         this.world = world;
@@ -116,6 +120,20 @@ final class TreeCutter {
     private void remove(Block b) {
         if (!excludedBiomes.contains(region.getComputedBiome(b.x, b.y, b.z).getKey().toString())) {
             region.setType(b.x, b.y, b.z, Material.AIR);
+            dropSnow(b.x, b.y + 1, b.z);
         }
+    }
+
+    /** Call this for the place above every block that is taken away: snow lies on leaves too, and must not stay in the air. */
+    void dropSnow(int x, int y, int z) {
+        if (y < world.getMaxHeight() && region.getType(x, y, z) == Material.SNOW) {
+            region.setType(x, y, z, Material.AIR);
+            uncovered.add(new Column(x, z));
+        }
+    }
+
+    /** Where snow was dropped from a tree. The land below had none, because the tree kept it off. */
+    Set<Column> uncovered() {
+        return uncovered;
     }
 }

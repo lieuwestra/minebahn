@@ -52,8 +52,11 @@ import java.util.stream.Collectors;
  */
 public final class FeasibilityProbe implements Listener {
 
-    /** Worlds the "roads" part creates; they get roads like a normal world would. */
-    public static final Set<String> ROAD_WORLDS = Set.of("probe_with", "probe_reverse");
+    /**
+     * Worlds the "roads" part creates; they get roads like a normal world would.
+     * With {@code -Dminebahn.vanilla} they get none, which shows how much vanilla differs from itself.
+     */
+    public static final Set<String> ROAD_WORLDS = System.getProperty("minebahn.vanilla") != null ? Set.of() : Set.of("probe_with", "probe_reverse");
 
     private final JavaPlugin plugin;
     private final Set<String> parts;
@@ -334,19 +337,29 @@ public final class FeasibilityProbe implements Listener {
 
     // ---- the same land with and without roads --------------------------------------------------------
 
+    /** Checks one or more places, separated by commas. They share their worlds, which take longest to start. */
     private void roads() throws Exception {
         int size = Integer.getInteger("minebahn.size", 24);
-        String site = System.getProperty("minebahn.site", "links");
         NetworkPlanner planner = new NetworkPlanner(oracle, Settings.DEFAULT);
-        int[] middle = site(planner, site);
-        int x0 = (middle[0] >> 4) - size / 2, z0 = (middle[1] >> 4) - size / 2;
-        List<Road> near = planner.roadsNear(x0 * 16, z0 * 16, size * 16, 16);
-        say("roads: site %s at %d %d, %d roads nearby", site, middle[0], middle[1], near.size());
-
         World without = onMain(() -> new WorldCreator("probe_without").seed(world.getSeed()).createWorld());
         World with = onMain(() -> new WorldCreator("probe_with").seed(world.getSeed()).createWorld());
         World reverse = onMain(() -> new WorldCreator("probe_reverse").seed(world.getSeed()).createWorld());
         if (size >= 24) generate(without, 3000, 3000, 14);  // warm up, only matters for timing
+        int number = 0;
+        for (String site : System.getProperty("minebahn.site", "links").split(",")) {
+            try {
+                roads(planner, site, ++number, size, without, with, reverse);
+            } catch (RuntimeException e) {
+                say("roads: site %s: %s", site, e);
+            }
+        }
+    }
+
+    private void roads(NetworkPlanner planner, String site, int number, int size, World without, World with, World reverse) throws Exception {
+        int[] middle = site(planner, site);
+        int x0 = (middle[0] >> 4) - size / 2, z0 = (middle[1] >> 4) - size / 2;
+        List<Road> near = planner.roadsNear(x0 * 16, z0 * 16, size * 16, 16);
+        say("roads: site %d %s at %d %d, %d roads nearby", number, site, middle[0], middle[1], near.size());
         // Small runs only check blocks, so the first two worlds can generate at the same time.
         Future<Double> early = size >= 24 ? null : pool.submit(() -> generate(without, x0, z0, size));
         double a = early == null ? generate(without, x0, z0, size) : 0, b = generate(with, x0, z0, size);
@@ -365,10 +378,16 @@ public final class FeasibilityProbe implements Listener {
 
         java.nio.file.Path maps = plugin.getDataPath().resolve("maps");
         java.nio.file.Files.createDirectories(maps);
-        javax.imageio.ImageIO.write(road.fromAbove(3), "png", maps.resolve("real.png").toFile());
         int half = Math.min(40, size * 8 - 16);
-        javax.imageio.ImageIO.write(road.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve("side.png").toFile());
-        javax.imageio.ImageIO.write(plain.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve("side-before.png").toFile());
+        javax.imageio.ImageIO.write(road.fromAbove(3), "png", maps.resolve(number + "-real.png").toFile());
+        javax.imageio.ImageIO.write(road.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve(number + "-side.png").toFile());
+        int shown = 0;
+        for (Road r : near) for (var marker : r.markers()) {
+            if (shown == 3 || !road.contains(marker.x(), marker.z(), 24)) continue;
+            var lamp = MarkerCheck.lamp(road, marker);
+            if (lamp != null) javax.imageio.ImageIO.write(road.closeUp(lamp.x(), lamp.y(), lamp.z(), 6, 20), "png", maps.resolve(number + "-marker" + ++shown + ".png").toFile());
+        }
+        javax.imageio.ImageIO.write(plain.fromTheSide(middle[0] - half, middle[1] - half, 2 * half, 6), "png", maps.resolve(number + "-before.png").toFile());
     }
 
     /** A place to look at: the village with most links, the steepest piece of road, a village type, the edge of a jungle or swamp, or a road in a biome with this in its name. */
@@ -394,7 +413,29 @@ public final class FeasibilityProbe implements Listener {
         }
         Road.Point best = null;
         double most = -1;
-        for (Road road : RoadMap.plan(planner, 0, 0, Integer.getInteger("minebahn.map", 3000), pool)) {
+        List<Road> planned = RoadMap.plan(planner, 0, 0, Integer.getInteger("minebahn.map", 3000), pool);
+        if (site.startsWith("ford") || site.startsWith("ferry") || site.startsWith("dock")) {
+            // A number after the name picks another one, such as ford2 for the third widest ford.
+            int skip = Integer.parseInt("0" + site.replaceAll("[a-z]", ""));
+            if (site.startsWith("ford")) {
+                record Ford(Road.Point middle, int points) {}
+                return planned.stream().flatMap(r -> r.sections().stream().filter(s -> s.kind() == Road.Kind.FORD)
+                        .map(s -> new Ford(r.points().get((s.from() + s.to()) / 2), s.to() - s.from() + 1)))
+                    .sorted(java.util.Comparator.comparingInt((Ford f) -> -f.points).thenComparing(f -> f.middle.x())).skip(skip)
+                    .map(f -> new int[]{(int) f.middle.x(), (int) f.middle.z()}).findFirst().orElseThrow();
+            }
+            return planned.stream().filter(r -> (r.link() == null) == site.startsWith("dock")).flatMap(r -> r.docks().stream()).skip(skip)
+                .map(d -> new int[]{(int) d.x(), (int) d.z()}).findFirst().orElseThrow();
+        }
+        if (site.startsWith("mark_")) {
+            // Such as mark_swamp1: the marker halfway through the second longest row of markers in a biome with this in its name.
+            int skip = Integer.parseInt("0" + site.replaceAll("[^0-9]", ""));
+            String biome = site.substring(5).replaceAll("[0-9]", "");
+            return planned.stream().map(r -> r.markers().stream().filter(m -> m.biome().contains(biome)).toList()).filter(l -> !l.isEmpty())
+                .sorted(java.util.Comparator.comparingInt((List<dev.minebahn.plan.Marker> l) -> -l.size()).thenComparing(l -> l.getFirst().x())).skip(skip)
+                .map(l -> l.get(l.size() / 2)).map(m -> new int[]{m.x(), m.z()}).findFirst().orElseThrow(() -> new IllegalStateException("No such marker"));
+        }
+        for (Road road : planned) {
             List<Road.Point> points = road.points();
             for (int i = 10; i < points.size() - 10; i++) {
                 Road.Point p = points.get(i);

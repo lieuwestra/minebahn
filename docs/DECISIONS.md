@@ -15,17 +15,19 @@ When a decision changes later, keep the old entry, mark it *Superseded*, and lin
 | D7 | Slopes and terrain | Follow the land, small cuts and fills; no bridges; tunnels later | Accepted |
 | D8 | Appearance | 3 wide, materials by biome, vanilla level of detail | Accepted |
 | D9 | Determinism and storage | Roads depend only on seed and generation settings; route storage is only a cache; each world keeps a copy of its settings | Accepted |
-| D10 | Extras in v1 | Docks only; signposts and lamps later | Accepted |
+| D10 | Extras in v1 | Docks, and markers where no road is built (D22); signposts and lamps along roads later | Accepted |
 | D11 | Water crossings | Up to 48 blocks wide: shallow ford. Wider: ferry dock on each side | Accepted |
 | D12 | Villages near the ocean | Within 128 blocks: road to a small dock on the shore | Accepted |
-| D13 | Jungle and swamp | Nothing is built there; roads stop at the edge and resume on the other side | Accepted |
+| D13 | Jungle and swamp | No road there; roads stop at the edge and resume on the other side, with markers in between (D22) | Accepted |
 | D14 | Links per village | Up to three; a fourth only where dropping it would cut off villages or force a very long detour | Accepted |
 | D15 | Crossing roads | Never; each road stays on the land closest to its own link | Accepted |
 | D16 | Where roads join a village | At a street end facing the other village; roads that share one fork outside | Accepted |
 | D17 | Isolated villages and groups | Longer links across empty land, guided by failed village candidates | Accepted |
 | D18 | Frozen water | The road stops at the ice and resumes on the other side | Accepted |
-| D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Proposed; changed by D20 |
-| D20 | Village exits, humps and decks | Straight out of the street; no needless ups and downs; decks only where nearly level | Accepted; numbers to be judged in the game |
+| D19 | Slopes and land beside the road | Slabs and stairs so nobody has to jump; sloped banks; plank decks over deep holes | Accepted, with the changes in D20 |
+| D20 | Village exits, humps and decks | Straight out of the street; no needless ups and downs; decks only where nearly level | Accepted |
+| D21 | Shape of fords and docks | Fords one block deep on a gravel bed; docks are small slab piers at right angles | Accepted |
+| D22 | Markers where no road is built | Signal fires on water and ice, stone pillars in jungle, lantern posts in swamp | Agreed that there are markers; designs and distances Proposed |
 
 ## D1: Target version
 
@@ -115,7 +117,7 @@ Each world keeps a copy of its generation settings, taken on first use, so that 
 
 ## D10: Extras in v1
 
-**Decision:** docks (D11, D12) are the only additions beyond the road itself. Signposts and lamps are the first candidates for v2. Other ideas: tunnels, faster movement on roads, no monster spawning on roads, roads to other structures.
+**Decision:** docks (D11, D12) are the only additions beyond the road itself. *D22 adds markers where there is no road.* Signposts and lamps are the first candidates for v2. Other ideas: tunnels, faster movement on roads, no monster spawning on roads, roads to other structures.
 
 ## D11: Water crossings
 
@@ -124,7 +126,7 @@ Each world keeps a copy of its generation settings, taken on first use, so that 
 | Crossing | Treatment |
 |---|---|
 | Up to 48 blocks wide | **Ford:** the bed is raised so the water is shallow enough to walk through |
-| Wider | **Ferry:** a small dock at both ends; nothing is built in between |
+| Wider | **Ferry:** a small dock at both ends; only markers in between (D22) |
 
 Fords keep one block of water, so players can wade and the river still looks continuous. The width limit is configurable. It was first set to 24 blocks and raised to 48 after milestone 2, because 72 of 127 ferry crossings on three test maps were rivers of 25 to 48 blocks. See [PLANNING.md](PLANNING.md).
 
@@ -138,7 +140,7 @@ The docks are scenery and landing places; players bring their own boat. The plug
 
 ## D13: Jungle and swamp
 
-**Decision:** roads, fords and docks are never built in jungle or swamp biomes. A road that has to pass through stops at the biome edge and resumes where it leaves the biome. The part in between is still planned, so both ends line up, but no blocks are placed.
+**Decision:** roads, fords and docks are never built in jungle or swamp biomes. A road that has to pass through stops at the biome edge and resumes where it leaves the biome. The part in between is still planned, so both ends line up, but no road is built there. *D22 adds markers.*
 
 - Default list: `jungle`, `sparse_jungle`, `bamboo_jungle`, `swamp`, `mangrove_swamp`. Configurable.
 - The route search prefers a reasonable detour over a gap.
@@ -209,13 +211,13 @@ Simulated on random maps with patchy biomes, four maps per column. Real biome ma
 
 ## D18: Frozen water
 
-**Decision:** where a river or ocean freezes over during generation, the road stops at the ice and resumes on the other side. No ford and no docks, because players can walk across. A village on a frozen ocean shore gets no dock.
+**Decision:** where a river or ocean freezes over during generation, the road stops at the ice and resumes on the other side. No ford and no docks, because players can walk across. *A wide crossing gets markers (D22).* A village on a frozen ocean shore gets no dock.
 
 A crossing counts as frozen when at least 90% of it has ice. Otherwise D11 applies.
 
 ## D19: Slopes and land beside the road
 
-**Proposed:** chosen while building milestone 4; open to change after seeing it in the game.
+**Decision:** chosen while building milestone 4 and accepted after seeing it in the game, with the changes in D20.
 
 - Heights go in steps of half a block. Gentle slopes use slabs, steep ones use stairs, so nobody has to jump.
 - Bumps of one block over a few blocks are ignored, and flat stretches use whole blocks, so slabs stay rare.
@@ -225,7 +227,7 @@ A crossing counts as frozen when at least 90% of it has ice. Otherwise D11 appli
 
 ## D20: Village exits, humps and decks
 
-After walking the milestone 4 roads in the game on 2026-12-29, the owner asked for four things. The numbers are the way this was built and can still change.
+After walking the milestone 4 roads in the game on 2026-12-29, the owner asked for four things. The numbers are the way this was built. The owner accepted the result after a second visit.
 
 | Wish | How it works |
 |---|---|
@@ -235,6 +237,45 @@ After walking the milestone 4 roads in the game on 2026-12-29, the owner asked f
 | Long steep climbs are fine | A steady climb costs the same along every route, so nothing pushes roads away from it |
 
 The results are in [ROADS.md](ROADS.md#after-the-first-visit).
+
+## D21: Shape of fords and docks
+
+**Decision:** chosen while building milestone 5, within D8, D11, D12 and D13. The owner accepted it after seeing it in the game.
+
+Fords:
+- The bed lies one block below the water surface. Slabs or stairs at both sides mean nobody has to jump.
+- The bed is gravel, cobblestone and some mossy cobblestone; sandstone in deserts. The ground beside it slopes down under water, so it looks like a natural shallow.
+- Where a street or cliff is too close to the water for the road to come down in time, the road stays higher at that spot.
+
+Docks:
+- Three blocks wide, made of slabs half a block above the water, on log posts that stand on the bottom. The outer corners of the end stick out as moorings.
+- Always at right angles to the world grid, like everything vanilla builds, even where the road arrives at an angle.
+- As short as possible: at least three blocks over water, up to where the water is two blocks deep, and never more than 11 blocks from the end of the road.
+- Three shapes, chosen by position: straight, a wider end, or an arm to one side.
+- Wood follows the biome behind the shore: oak, spruce or acacia, the same as plank decks.
+- No dock is built where the road cannot come down to the water, or where any part would be in jungle or swamp.
+
+## D22: Markers where no road is built
+
+**Decision (owner):** routes get markers where they have no road: in swamps, in jungles and on the ocean. Fewer are needed where the view is good; on the ocean one every 12 chunks, so that the next is in sight at the default render distance. The designs were left open.
+
+**Proposed:** the designs and distances below.
+
+| Where | Marker | Distance |
+|---|---|---|
+| Ocean, and other wide water | **Beacon:** a signal fire in a basket on a post, 6 blocks high, on a raft chained to the bottom. Hay under the fire lets the smoke rise about 24 blocks, so it can be seen by day and by night | At most 192 blocks |
+| Frozen ocean | The same beacon, on a raft, on the ice or on an iceberg | At most 96 blocks, because icebergs block the view |
+| Jungle and bamboo jungle | **Pillar:** weathered stone in the blocks of a jungle temple, with a lantern on top | About 16 blocks |
+| Sparse jungle | The same pillar | About 48 blocks |
+| Swamp | **Post:** an oak post with a lantern on an arm that points along the route | About 48 blocks |
+| Mangrove swamp | The same post in mangrove wood | About 16 blocks |
+
+- Rafts are bamboo in warm water, spruce in cold water and oak elsewhere.
+- The 16 blocks come from a measurement: in generated jungle and mangrove, a lantern was in sight in about 80% of places at 16 blocks and in 20 to 40% at 32. In an open swamp it was 92% at 48.
+- Crossings up to about 120 blocks wide get no beacon, because the other side is in sight. The first and last beacon stand closer to the shore, because a dock is harder to see than a fire. Where a headland blocks the view, beacons stand closer together.
+- Where a ferry crossing ends in a jungle or swamp there is no dock, so a marker stands at the shore.
+- The place of a marker comes from the plan alone. Stepping aside for trees was tried and dropped: vanilla places jungle trees differently depending on the order in which chunks generate, so the markers moved too.
+- A tree is only removed if it stands exactly where the marker goes. Leaves and bamboo are cleared up to 2 blocks around the lantern.
 
 ## Alternatives to building this
 

@@ -48,6 +48,12 @@ final class Shaper {
     /** Closer than this to a road it branches off from, a road has the same height as that road. */
     private static final double BESIDE = 5;
 
+    /** The bed of a ford lies this many blocks below the water surface. */
+    private static final int FORD_DEPTH = 1;
+
+    /** The wood of a dock follows the land this many points behind the shore, so a beach does not decide it. */
+    private static final int INLAND = 6;
+
     /** The land is reshaped up to this far from a village. */
     private static final int SHAPED = 24;
 
@@ -111,9 +117,10 @@ final class Shaper {
     /**
      * @param villages the villages this road serves; the game reshapes the land around their houses
      * @param joined roads this one branches off from; close to them it stays at their height
+     * @param dock   height of the water if the line ends at a dock, otherwise null
      * @return the finished line, or null if it contains a ferry crossing that is too long
      */
-    static Line build(List<double[]> line, TerrainOracle oracle, Settings settings, List<Road> joined, List<Village> villages) {
+    static Line build(List<double[]> line, TerrainOracle oracle, Settings settings, List<Road> joined, List<Village> villages, Integer dock) {
         int n = line.size();
         int[] ground = new int[n];
         boolean[] water = new boolean[n], ice = new boolean[n], excluded = new boolean[n];
@@ -150,6 +157,18 @@ final class Shaper {
                     wish[i] = height / 2.0;
                     fixed[i] = true;
                 }
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (kinds[i] == Kind.FORD) {
+                wish[i] = ground[i] - FORD_DEPTH;
+            }
+            // The road arrives at a dock at the height of its deck.
+            Integer level = kinds[i] != Kind.ROAD ? null : i > 0 && kinds[i - 1] == Kind.FERRY ? Integer.valueOf(ground[i - 1])
+                : i < n - 1 && kinds[i + 1] == Kind.FERRY ? Integer.valueOf(ground[i + 1]) : i == n - 1 ? dock : null;
+            if (level != null) {
+                wish[i] = level + 0.5;
+                fixed[i] = true;
             }
         }
         // Meet the village street, or the place where another road was joined, exactly.
@@ -311,22 +330,39 @@ final class Shaper {
         return y;
     }
 
-    /** One dock at each land end of every ferry crossing. */
-    static List<Dock> docks(List<Point> points) {
+    /** One dock at each land end of every ferry crossing where there is a place for it. */
+    static List<Dock> docks(List<Point> points, TerrainOracle oracle, Settings settings) {
         List<Dock> docks = new ArrayList<>();
         for (int i = 1; i < points.size(); i++) {
             Point a = points.get(i - 1), b = points.get(i);
+            Dock dock = null;
             if (a.kind() == Kind.ROAD && b.kind() == Kind.FERRY) {
-                docks.add(dock(a, b));
+                dock = dock(points, i - 1, -1, b.x(), b.z(), b.ground(), oracle, settings);
             } else if (a.kind() == Kind.FERRY && b.kind() == Kind.ROAD) {
-                docks.add(dock(b, a));
+                dock = dock(points, i, 1, a.x(), a.z(), a.ground(), oracle, settings);
+            }
+            // Right at a village the street itself must be level with the deck.
+            boolean street = i == 1 && a.kind() == Kind.ROAD || i == points.size() - 1 && b.kind() == Kind.ROAD;
+            if (dock != null && (!street || Math.abs((a.kind() == Kind.ROAD ? a : b).ground() - dock.pier().water() - 0.5) < 1)) {
+                docks.add(dock);
             }
         }
         return docks;
     }
 
-    private static Dock dock(Point land, Point water) {
-        double dx = water.x() - land.x(), dz = water.z() - land.z(), length = Math.sqrt(dx * dx + dz * dz);
-        return new Dock(land.x(), land.z(), dx / length, dz / length);
+    /**
+     * @param at     the last point on land
+     * @param inland which way along the line the land lies
+     * @return the dock, or null if there is no place for one
+     */
+    static Dock dock(List<Point> points, int at, int inland, double waterX, double waterZ, int water, TerrainOracle oracle, Settings settings) {
+        if (points.get(at).y() != water + 0.5) {
+            return null; // a street or cliff is so close that the road cannot come down to the water
+        }
+        Point land = points.get(at), behind = points.get(Math.clamp(at + (long) inland * INLAND, 0, points.size() - 1));
+        double dx = waterX - land.x(), dz = waterZ - land.z(), length = Math.sqrt(dx * dx + dz * dz);
+        String biome = oracle.biome((int) Math.floor(behind.x()), behind.ground(), (int) Math.floor(behind.z()));
+        Pier pier = Pier.plan(oracle, settings, land.x(), land.z(), dx / length, dz / length, water, biome);
+        return pier == null ? null : new Dock(land.x(), land.z(), dx / length, dz / length, pier);
     }
 }

@@ -79,5 +79,5 @@ The first walk through the game led to [D20](DECISIONS.md#d20-village-exits-hump
 ## Known limits
 
 - At cliffs, the road can climb on a high staircase. This is rare.
-- Roads still stop at the water. Fords and docks come with milestone 5.
+- Roads stopped at the water in this milestone. Fords and docks are in [WATER.md](WATER.md).
 - Vanilla itself places a few trees and some snow differently depending on the order in which chunks generate. The ground right under such a tree can differ; the road does not.

@@ -246,12 +246,22 @@ public final class NetworkPlanner {
         }
         List<Road> joined = java.util.stream.Stream.of(forkA, forkB).filter(java.util.Objects::nonNull).toList();
         Shaper.Line shaped = Shaper.build(smooth, oracle, settings, joined,
-            List.of(layouts.get(link.a()), layouts.get(link.b())));
+            List.of(layouts.get(link.a()), layouts.get(link.b())), null);
         if (shaped == null) {
             note("failed: ferry crossing too long");
             return Optional.empty();
         }
-        return Optional.of(new Road(link, null, shaped.points(), Shaper.docks(shaped.points()), shaped.heights()));
+        List<Dock> docks = Shaper.docks(shaped.points(), oracle, settings);
+        docks.forEach(d -> note("dock: built"));
+        for (int i = 1; i < shaped.points().size(); i++) {
+            Kind before = shaped.points().get(i - 1).kind(), after = shaped.points().get(i).kind();
+            if (before != after && (before == Kind.FERRY || after == Kind.FERRY)) {
+                note("dock: wanted");
+            }
+        }
+        List<Marker> markers = Marker.along(shaped.points(), Road.sections(shaped.points()), oracle, settings);
+        markers.forEach(m -> note("marker: " + m.type().name().toLowerCase(java.util.Locale.ROOT)));
+        return Optional.of(new Road(link, null, shaped.points(), docks, shaped.heights(), markers));
     }
 
     /** Looks structures up in tiles, so only places a road might really go to cost time. */
@@ -624,20 +634,24 @@ public final class NetworkPlanner {
             note("village dock: no usable shore");
             return Optional.empty();
         }
-        Shaper.Line shaped = Shaper.build(smooth.subList(0, shore), oracle, settings, own, List.of(layout));
+        double[] water = smooth.get(shore);
+        int level = column(water).surfaceY();
+        Shaper.Line shaped = Shaper.build(smooth.subList(0, shore), oracle, settings, own, List.of(layout), level);
         if (shaped == null || shaped.points().getLast().kind() != Kind.ROAD) {
             note("village dock: no usable shore");
             return Optional.empty();
         }
-        double[] land = smooth.get(shore - 1), water = smooth.get(shore);
-        if (oracle.freezes((int) Math.floor(water[0]), column(water).surfaceY(), (int) Math.floor(water[1]))) {
+        if (oracle.freezes((int) Math.floor(water[0]), level, (int) Math.floor(water[1]))) {
             note("village dock: frozen shore");
             return Optional.empty();
         }
-        double dx = water[0] - land[0], dz = water[1] - land[1], length = Math.sqrt(dx * dx + dz * dz);
+        Dock dock = Shaper.dock(shaped.points(), shaped.points().size() - 1, -1, water[0], water[1], level, oracle, settings);
+        if (dock == null) {
+            note("village dock: no place for a pier");
+            return Optional.empty();
+        }
         note("village dock: built");
-        return Optional.of(new Road(null, village, shaped.points(),
-            List.of(new Dock(land[0], land[1], dx / length, dz / length)), shaped.heights()));
+        return Optional.of(new Road(null, village, shaped.points(), List.of(dock), shaped.heights(), List.of()));
     }
 
     private boolean oceanWithin(Node village, int radius) {

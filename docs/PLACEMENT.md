@@ -17,7 +17,7 @@ These images are drawn from the blocks in real generated chunks, not from the pl
 - A lane about 3 blocks wide with slightly ragged edges: 70% dirt path, 20% coarse dirt, 10% gravel.
 - The road follows the real surface, block by block.
 - Trees standing on the road are removed whole. Plants and overhanging leaves are cleared up to 4 blocks high.
-- Nothing is built yet at fords, ferries and pits. Nothing will be built on ice or in jungle and swamp.
+- Nothing is built yet at fords, ferries and pits. No road will be built on ice or in jungle and swamp.
 
 ## Checks
 
@@ -54,5 +54,5 @@ Repeated runs vary by a few seconds, so treat these as rough. Three changes were
 ## Left for later milestones
 
 - Slopes, cuts, fills, decks over pits and materials per biome: done in milestone 4, see [ROADS.md](ROADS.md).
-- Fords and docks (milestone 5). Until then roads stop at the water.
+- Fords and docks: done in milestone 5, see [WATER.md](WATER.md).
 - Saving the settings with the world, and limiting memory use on long explorations (milestone 6). Until then, updating the plugin can shift roads at the edge of explored land.

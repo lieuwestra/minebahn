@@ -12,8 +12,9 @@ import java.util.List;
  * @param link   the link this road serves, or null for a road to a village's own ocean dock
  * @param points centre line, about {@link Shaper#SPACING} blocks apart
  * @param heights the exact height of the road at every block along the line
+ * @param markers show the way where no road is built
  */
-public record Road(Link link, Node village, List<Point> points, List<Dock> docks, Heights heights) {
+public record Road(Link link, Node village, List<Point> points, List<Dock> docks, Heights heights, List<Marker> markers) {
 
     public enum Kind { ROAD, FORD, FERRY, ICE, GAP }
 
@@ -21,11 +22,15 @@ public record Road(Link link, Node village, List<Point> points, List<Dock> docks
     public record Point(double x, double z, int ground, double y, Kind kind) {}
 
     /** A landing place on the last piece of land; the direction points over the water. */
-    public record Dock(double x, double z, double dirX, double dirZ) {}
+    public record Dock(double x, double z, double dirX, double dirZ, Pier pier) {}
 
     public record Section(Kind kind, int from, int to) {}
 
     public List<Section> sections() {
+        return sections(points);
+    }
+
+    static List<Section> sections(List<Point> points) {
         List<Section> out = new ArrayList<>();
         int from = 0;
         for (int i = 1; i <= points.size(); i++) {

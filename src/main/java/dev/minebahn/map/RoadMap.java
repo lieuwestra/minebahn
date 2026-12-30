@@ -1,6 +1,7 @@
 package dev.minebahn.map;
 
 import dev.minebahn.plan.NetworkPlanner;
+import dev.minebahn.plan.Marker;
 import dev.minebahn.plan.Road;
 import dev.minebahn.plan.Road.Dock;
 import dev.minebahn.plan.Road.Kind;
@@ -17,6 +18,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -227,6 +229,14 @@ public final class RoadMap {
                 g.fill(new Ellipse2D.Double(d.x() - 4.5 * px, d.z() - 4.5 * px, 9 * px, 9 * px));
                 g.setColor(road.link() == null ? new Color(0xff9d00) : new Color(0xffe600));
                 g.fill(new Ellipse2D.Double(d.x() - 3.2 * px, d.z() - 3.2 * px, 6.4 * px, 6.4 * px));
+            }
+        }
+        for (Road road : roads) {
+            for (Marker m : road.markers()) {
+                g.setColor(Color.BLACK);
+                g.fill(new Rectangle2D.Double(m.x() - 3 * px, m.z() - 3 * px, 6 * px, 6 * px));
+                g.setColor(m.type() == Marker.Type.BEACON ? new Color(0xff5a1f) : Color.WHITE);
+                g.fill(new Rectangle2D.Double(m.x() - 2 * px, m.z() - 2 * px, 4 * px, 4 * px));
             }
         }
         g.dispose();

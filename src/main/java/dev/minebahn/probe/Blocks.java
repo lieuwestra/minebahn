@@ -66,11 +66,51 @@ final class Blocks {
         return false;
     }
 
+    /** Tree trunks close to this column, at about its height. */
+    int logs(int x, int z, int reach) {
+        int found = 0, y = land(x, z);
+        for (int dx = -reach; dx <= reach; dx++) for (int dz = -reach; dz <= reach; dz++) for (int k = y; k <= y + 4; k++) {
+            if (contains(x + dx, z + dz, 0) && Tag.LOGS.isTagged(type(x + dx, k, z + dz))) found++;
+        }
+        return found;
+    }
+
+    /** Snow layers in this column with nothing under them. */
+    int floatingSnow(int x, int z) {
+        int found = 0, top = highest(x, z);
+        // The server does not count snow in the height of a column, so also look above it.
+        for (int k = Math.min(319, top + 45), low = Math.max(-60, top - 45); k > low; k--) {
+            if (type(x, k, z) == Material.SNOW && !type(x, k - 1, z).isSolid()) found++;
+        }
+        return found;
+    }
+
+    /** Whether the land here looks snowy without snow on it, or has snow on it without looking snowy. */
+    boolean snowMismatch(int x, int z) {
+        int y = land(x, z);
+        return data(x, y, z) instanceof org.bukkit.block.data.Snowable s && s.isSnowy() != (type(x, y + 1, z) == Material.SNOW || type(x, y + 1, z) == Material.SNOW_BLOCK);
+    }
+
     private int color(int x, int y, int z) {
         Material m = type(x, y, z);
         // Sandstone has the same map colour as sand, which would hide the road.
         if (m.name().contains("SANDSTONE")) return 0xcfae6e;
+        if (m == Material.WATER) {
+            // Shallow water lets the bottom shine through, so fords can be seen.
+            int k = y - 1;
+            while (k > y - 3 && type(x, k, z) == Material.WATER) k--;
+            Material bottom = type(x, k, z);
+            if (bottom.isSolid()) return mix(data(x, k, z).getMapColor().asRGB() & 0xffffff, 0x4040ff, k == y - 1 ? 0.55 : 0.25);
+        }
         return m == Material.DIRT_PATH ? 0xc9a45c : data(x, y, z).getMapColor().asRGB() & 0xffffff;
+    }
+
+    private static int mix(int a, int b, double share) {
+        int out = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            out |= (int) ((a >> shift & 255) * share + (b >> shift & 255) * (1 - share)) << shift;
+        }
+        return out;
     }
 
     BufferedImage fromAbove(int scale) {
@@ -118,6 +158,44 @@ final class Blocks {
                     box(g, px + (dx - dz) * s / 4, base - y * s - s / 2 + (dx + dz) * s / 8, s * 3 / 4, s / 2, rgb);
                 } else {
                     box(g, px, base - y * s, s, s, rgb);
+                }
+            }
+        }
+        g.dispose();
+        return image;
+    }
+
+    /** Like {@link #fromTheSide}, but of a small area around a marker, with everything that belongs to the marker. */
+    BufferedImage closeUp(int x, int y, int z, int reach, int s) {
+        int blocks = 2 * reach + 1, low = y - 9, high = y + 2;
+        var image = new BufferedImage(blocks * 2 * s, blocks * s + (high - low + 3) * s, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setColor(new Color(0xbfd8ee));
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
+        for (int sum = 0; sum <= 2 * blocks - 2; sum++) for (int i = Math.max(0, sum - blocks + 1); i <= Math.min(blocks - 1, sum); i++) {
+            int j = sum - i, bx = x - reach + i, bz = z - reach + j, px = (i - j + blocks) * s, base = (i + j) * s / 2 + (high + 2) * s;
+            boolean marker = Math.abs(bx - x) <= 1 && Math.abs(bz - z) <= 1;
+            int land = land(bx, bz);
+            while (water(bx, land + 1, bz) || Tag.ICE.isTagged(type(bx, land + 1, bz))) land++;
+            for (int k = low; k <= high; k++) {
+                BlockData data = data(bx, k, bz);
+                Material m = data.getMaterial();
+                if (m.isAir() || k > land && !marker) continue;
+                if (k > land && (Tag.LEAVES.isTagged(m) || !m.isSolid() && m != Material.CAMPFIRE && m != Material.LANTERN)) continue;
+                String name = m.name();
+                int rgb = m == Material.LANTERN ? 0xffd35a : m == Material.CAMPFIRE ? 0xff7a1a : m == Material.HAY_BLOCK ? 0xd2ad2b
+                    : name.startsWith("MOSSY") ? 0x71835d : name.equals("CHISELED_STONE_BRICKS") ? 0xa3a3a3 : color(bx, k, bz), at = base - k * s;
+                if (data instanceof Stairs stairs) {
+                    int dx = stairs.getFacing().getModX(), dz = stairs.getFacing().getModZ();
+                    box(g, px, at, s, s / 2, rgb);
+                    box(g, px + (dx - dz) * s / 4, at - s / 2 + (dx + dz) * s / 8, s * 3 / 4, s / 2, rgb);
+                } else if (data instanceof org.bukkit.block.data.type.TrapDoor door && door.isOpen()) {
+                    int dx = door.getFacing().getModX(), dz = door.getFacing().getModZ(); // drawn against the block it hangs on
+                    box(g, px - (dx - dz) * s / 3, at - (dx + dz) * s / 6, s / 2, s, rgb);
+                } else if (m == Material.LANTERN || name.endsWith("FENCE") || m == Material.IRON_CHAIN) {
+                    box(g, px, at, s / 2, m == Material.LANTERN ? s * 2 / 3 : s, rgb);
+                } else {
+                    box(g, px, at, s, m == Material.CAMPFIRE ? s / 2 : m == Material.SNOW ? s / 8 : s, rgb);
                 }
             }
         }

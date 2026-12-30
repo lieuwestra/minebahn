@@ -4,6 +4,7 @@ import dev.minebahn.plan.Road.Point;
 import dev.minebahn.terrain.TerrainOracle.Box;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,11 +37,15 @@ public final class RoadIndex {
         public boolean gentle(double t) { return road.heights().gentle(to, t); }
     }
 
-    /** Everything needed to build one chunk: road pieces, and village buildings and streets that must stay as they are. */
-    public record Work(List<Piece> pieces, List<Box> keep) {
-        static final Work NONE = new Work(List.of(), List.of());
+    /** Everything needed to build one chunk: road pieces, markers, and village buildings and streets that must stay as they are. */
+    public record Work(List<Piece> pieces, List<Marker> markers, List<Box> keep) {
+        static final Work NONE = new Work(List.of(), List.of(), List.of());
 
-        public boolean isEmpty() { return pieces.isEmpty(); }
+        Work() {
+            this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        public boolean isEmpty() { return pieces.isEmpty() && markers.isEmpty(); }
 
         public boolean mustKeep(int x, int z) {
             for (Box box : keep) {
@@ -102,7 +107,7 @@ public final class RoadIndex {
                     }
                     for (Key chunk : chunks) {
                         if (Math.floorDiv(chunk.x, REGION) == region.x && Math.floorDiv(chunk.z, REGION) == region.z) {
-                            Work work = out.computeIfAbsent(chunk, k -> new Work(new ArrayList<>(), new ArrayList<>()));
+                            Work work = out.computeIfAbsent(chunk, k -> new Work());
                             if (work.pieces().isEmpty() || work.pieces().getLast().road() != road) {
                                 village.stream().filter(b -> b.maxX() >= chunk.x * 16 - MARGIN && b.minX() < chunk.x * 16 + 16 + MARGIN
                                     && b.maxZ() >= chunk.z * 16 - MARGIN && b.minZ() < chunk.z * 16 + 16 + MARGIN).forEach(work.keep()::add);
@@ -111,7 +116,15 @@ public final class RoadIndex {
                         }
                     }
                 }
+                for (Marker marker : road.markers()) {
+                    Key chunk = new Key(Math.floorDiv(marker.x(), 16), Math.floorDiv(marker.z(), 16));
+                    if (Math.floorDiv(chunk.x, REGION) == region.x && Math.floorDiv(chunk.z, REGION) == region.z) {
+                        out.computeIfAbsent(chunk, k -> new Work()).markers().add(marker);
+                    }
+                }
             }
+            // The order in which roads are found depends on where the search began.
+            out.values().forEach(work -> work.markers().sort(Comparator.comparingInt(Marker::x).thenComparingInt(Marker::z)));
         } catch (RuntimeException | StackOverflowError e) {
             onFailure.accept("No roads in the area of " + region.x * REGION * 16 + " " + region.z * REGION * 16 + ": planning failed", e);
             return Map.of();
